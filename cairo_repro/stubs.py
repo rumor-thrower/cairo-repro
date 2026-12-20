@@ -7,17 +7,20 @@ not the quality of any result.
 from __future__ import annotations
 
 import json
+import re
 
 import numpy as np
 
 KEYS = ("color", "material")
+_TITLE = re.compile(r'"title": "([^"]*)"')
 
 
 class StubLLM:
     """Answers by which template the prompt came from.
 
-    Extraction prompts get values for `KEYS`, aspect prompts get a fixed
-    string, and user-profile prompts get a fixed string.
+    Extraction prompts get values for `KEYS`. An aspect answer repeats the
+    review's title, and a profile answer lists the distinct aspects it was
+    given. So profiles differ between users with different reviews.
     """
 
     def __init__(self, keys: tuple[str, ...] = KEYS):
@@ -37,9 +40,11 @@ class StubLLM:
                 ]
                 out.append(json.dumps({"extracted_values": values}))
             elif "ASPECT" in p:
-                out.append("aspect: ok")
+                m = _TITLE.search(p)
+                out.append(f"aspect: {m.group(1) if m else ''}")
             else:
-                out.append("profile: stub")
+                parts = sorted({x.strip() for x in p.split(";") if x.strip()})
+                out.append("profile: " + "; ".join(parts))
         return out
 
 
