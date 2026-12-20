@@ -36,7 +36,7 @@ def test_forward_matches_official_scores_and_mask(loaded):
     model, data = loaded
     x = torch.from_numpy(data["input"])
     with torch.no_grad():
-        scores, mask = model(x)
+        scores, mask = model(vec_field=x)
     np.testing.assert_allclose(scores.numpy(), data["scores"], atol=1e-6)
     np.testing.assert_allclose(mask.numpy(), data["mask"], atol=1e-6)
 
@@ -44,7 +44,7 @@ def test_forward_matches_official_scores_and_mask(loaded):
 def test_mask_keeps_k_features_per_row(loaded):
     model, data = loaded
     with torch.no_grad():
-        _, mask = model(torch.from_numpy(data["input"]))
+        _, mask = model(vec_field=torch.from_numpy(data["input"]))
     assert ((mask > 0).sum(dim=1) == 4).all()
     assert torch.allclose(mask.sum(dim=1), torch.ones(mask.shape[0]), atol=1e-6)
 

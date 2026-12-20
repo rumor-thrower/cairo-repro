@@ -1,13 +1,17 @@
-"""Objective feature selector (AdaFS_hard, paper 4.2), vector features only.
+"""Objective feature selector (AdaFS_hard, paper 4.2), categorical and vector.
 
-Ported from the official `profiler/AdaFS/model.py` for vector features and the
-controller-on stage (stage 1). Module and attribute names match the official
-ones so that the official state dict loads with `strict=True`.
-Categorical features are not ported yet.
+Ported from the official `profiler/AdaFS/model.py`. Module and attribute names match
+the official ones, so the official state dict loads with `strict=True`.
+Categorical features use one embedding table with per-field offsets. Vector features
+use one linear projection each. Features are concatenated in the order
+categorical, then vector. Training is in `cairo_repro.train`.
 """
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
+import numpy as np
 import torch
 from torch import nn
 
@@ -55,6 +59,21 @@ class Controller(nn.Module):
         return torch.softmax(self.mlp(field.flatten(start_dim=1).float()), dim=1)
 
 
+class EMB(nn.Module):
+    """One embedding table for all categorical fields, with a per-field offset."""
+
+    def __init__(self, field_dims: Sequence[int], embed_dim: int):
+        super().__init__()
+        self.embedding = nn.Embedding(sum(field_dims), embed_dim)
+        self.offsets = np.array((0, *np.cumsum(field_dims)[:-1]), dtype=np.int64)
+        nn.init.xavier_uniform_(self.embedding.weight.data)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        """x: (batch, num_cat) of category ids. Returns (batch, embed_dim, num_cat)."""
+        x = x + x.new_tensor(self.offsets).unsqueeze(0)
+        return self.embedding(x).transpose(1, 2)
+
+
 def kmax_pooling(x: torch.Tensor, k: int) -> tuple[torch.Tensor, torch.Tensor]:
     """Indices (sorted) and values of the k largest entries per row."""
     index = x.topk(k, dim=1)[1].sort(dim=1)[0]
@@ -62,7 +81,7 @@ def kmax_pooling(x: torch.Tensor, k: int) -> tuple[torch.Tensor, torch.Tensor]:
 
 
 class AdaFSHard(nn.Module):
-    """Vector-feature AdaFS with hard top-k masking (inference)."""
+    """AdaFS with hard top-k masking over categorical and vector features."""
 
     def __init__(
         self,
@@ -75,10 +94,13 @@ class AdaFSHard(nn.Module):
         use_weight: bool = True,
         re_weight: bool = True,
         controller: bool = True,
+        categorical_field_dims: Sequence[int] = (),
     ):
         super().__init__()
         mlp_dims = [64, 16] if mlp_dims is None else mlp_dims
+        self.num_cat = len(categorical_field_dims)
         self.num_vec = num_vec
+        self.num_total = self.num_cat + num_vec
         self.embed_dim = embed_dim
         self.k = k
         self.use_weight = use_weight
@@ -86,29 +108,39 @@ class AdaFSHard(nn.Module):
         self.use_controller = controller
         # Official convention: -1 = not set, 0 = pretrain, 1 = search (mask applied).
         self.stage = -1
+        if self.num_cat > 0:
+            self.emb = EMB(categorical_field_dims, embed_dim)
         self.vec_projections = nn.ModuleList(
             nn.Linear(vector_input_dim, embed_dim) for _ in range(num_vec)
         )
         self.mlp = MultiLayerPerceptron(
-            num_vec * embed_dim, mlp_dims, dropout, output_layer=True
+            self.num_total * embed_dim, mlp_dims, dropout, output_layer=True
         )
-        self.controller = Controller(num_vec * embed_dim, num_vec, dropout)
+        self.controller = Controller(
+            self.num_total * embed_dim, self.num_total, dropout
+        )
         self.BN = nn.BatchNorm1d(embed_dim)
 
-    def forward(self, vec_field: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-        """vec_field: (batch, num_vec, vector_input_dim).
-
-        Returns (scores, mask). mask is None unless the controller is on and stage == 1.
-        """
-        embs = [
-            self.vec_projections[i](vec_field[:, i, :]) for i in range(self.num_vec)
-        ]
-        field = torch.stack(embs, dim=2)  # (batch, embed_dim, num_vec)
+    def forward(
+        self,
+        cat_field: torch.Tensor | None = None,
+        vec_field: torch.Tensor | None = None,
+    ) -> tuple[torch.Tensor, torch.Tensor | None]:
+        """Returns (scores, mask). mask is None unless controller on and stage == 1."""
+        features = []
+        if cat_field is not None and self.num_cat > 0:
+            features.append(self.emb(cat_field.long()))
+        if vec_field is not None and self.num_vec > 0:
+            embs = [
+                self.vec_projections[i](vec_field[:, i, :]) for i in range(self.num_vec)
+            ]
+            features.append(torch.stack(embs, dim=2))
+        field = torch.cat(features, dim=2)  # (batch, embed_dim, num_total)
         field = self.BN(field)
 
         mask = None
         if self.use_controller and self.stage == 1:
-            weight = self.controller(field)  # (batch, num_vec)
+            weight = self.controller(field)
             index, kw = kmax_pooling(weight, self.k)
             if self.re_weight:
                 kw = kw / kw.sum(dim=1, keepdim=True)
