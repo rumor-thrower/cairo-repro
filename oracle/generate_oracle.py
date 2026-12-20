@@ -130,6 +130,130 @@ def write_adafs(out: Path) -> None:
     np.savez(out / "adafs.npz", **arrays)
 
 
+def write_rerank(out: Path, official: Path) -> None:
+    """Rerank prompt (selection path) and response parsing, from the official code."""
+    import pandas as pd
+    from reranking.main import _gt_rank, _parse_ranking_asin
+    from reranking.prompt_builder import build_rerank_prompt
+
+    template = (official / "prompts" / "rerank.txt").read_text(encoding="utf-8")
+    template = template.replace("{dataset_domain}", "Video Games")  # fixed domain
+
+    sample = {
+        "user_id": "U1",
+        "history": ["A1", "A2", "A3"],
+        "candidates": ["C1", "C2", "C3"],
+    }
+    objective = pd.DataFrame(
+        [
+            {"parent_asin": "A1", "Brand": "Acme", "Color": "red"},
+            {"parent_asin": "A2", "Brand": "Bolt", "Color": "blue"},
+            {"parent_asin": "A3", "Brand": "Acme", "Color": "green"},
+            {"parent_asin": "C1", "Brand": "Zed", "Color": "black"},
+            {"parent_asin": "C2", "Brand": "Zed", "Color": "white"},
+            {"parent_asin": "C3", "Brand": "Bolt", "Color": None},
+        ]
+    )
+    meta = pd.DataFrame(
+        [
+            {
+                "parent_asin": a,
+                "title": t,
+                "price": p,
+                "average_rating": r,
+                "rating_number": n,
+            }
+            for a, t, p, r, n in [
+                ("A1", "Alpha", 10.5, 4.0, 120),
+                ("A2", "Beta", 20.0, 3.5, 7),
+                ("A3", "Gamma", 5.25, 4.5, 99),
+                ("C1", "Cee One", 9.0, 4.0, 10),
+                ("C2", "Cee Two", 8.0, 3.0, 11),
+                ("C3", "Cee Three", 7.0, 2.5, 12),
+            ]
+        ]
+    )
+    subjective = pd.DataFrame(
+        [
+            {
+                "parent_asin": "A1",
+                "ID": "s1",
+                "name": "fun",
+                "description": "playful",
+                "embedding": [1.0, 0.0],
+            },
+            {
+                "parent_asin": "A1",
+                "ID": "s2",
+                "name": "calm",
+                "description": "quiet",
+                "embedding": [0.0, 1.0],
+            },
+            {
+                "parent_asin": "C1",
+                "ID": "s3",
+                "name": "bold",
+                "description": "loud",
+                "embedding": [0.6, 0.6],
+            },
+        ]
+    )
+    users = pd.DataFrame([{"user_id": "U1", "embedding": [0.9, 0.2]}])
+    masks = {
+        "U1": {
+            "A1": ["Brand"],
+            "A2": ["Brand", "Color", "price"],
+            "C1": ["Color"],
+            "C2": [],
+            "C3": ["Color", "Brand"],
+        }
+    }
+
+    prompt, asin_to_title = build_rerank_prompt(
+        sample,
+        subjective,
+        objective,
+        users,
+        masks,
+        template,
+        meta,
+        user_profile_text="Likes playful games",
+    )
+    parse_cases = [
+        '{"ranking": [{"asin": " C2 ", "rank": 1}, {"asin": "C1"}, '
+        '{"asin": "ZZ"}, {"asin": "C2"}, "C3", 5]}',
+        "not json",
+        '{"other": []}',
+    ]  # non-object JSON (e.g. "null") makes the official parser raise: not an oracle
+    cases = [
+        {"raw": raw, "ranked": _parse_ranking_asin(raw, sample["candidates"], 3)}
+        for raw in parse_cases
+    ]
+    gt_cases = [
+        {
+            "ranked": ["C2", "C1"],
+            "gt": "C1",
+            "n": 3,
+            "rank": _gt_rank(["C2", "C1"], "C1", 3),
+        },
+        {
+            "ranked": ["C2", "C1"],
+            "gt": "C3",
+            "n": 3,
+            "rank": _gt_rank(["C2", "C1"], "C3", 3),
+        },
+    ]
+    oracle = {
+        "template": template,
+        "user_profile_text": "Likes playful games",
+        "prompt": prompt,
+        "asin_to_title": asin_to_title,
+        "parse_cases": cases,
+        "gt_rank_cases": gt_cases,
+    }
+    (out / "rerank.json").write_text(json.dumps(oracle, indent=2, ensure_ascii=False))
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--official", type=Path, required=True)
@@ -142,6 +266,7 @@ def main() -> None:
     write_metrics(args.out)
     write_rank_subjectives(args.out)
     write_adafs(args.out)
+    write_rerank(args.out, args.official)
 
     meta = {
         "python": platform.python_version(),

@@ -161,6 +161,13 @@ def test_generator_reproduces_committed_adafs(generator, tmp_path):
 
 
 @needs_official
+def test_generator_reproduces_committed_rerank(generator, tmp_path):
+    generator.write_rerank(tmp_path, Path(CAIRO_OFFICIAL))
+    fresh = json.loads((tmp_path / "rerank.json").read_text())
+    assert fresh == _load_json("rerank.json")
+
+
+@needs_official
 def test_generator_main_writes_meta_with_matching_file_list(
     generator, tmp_path, monkeypatch
 ):
