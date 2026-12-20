@@ -414,6 +414,71 @@ def write_extraction(out: Path, official: Path) -> None:
     )
 
 
+def write_aspects(out: Path, official: Path) -> None:
+    """Review aspect extraction with the LLM stubbed (chunking, prompts, saving).
+
+    The stub returns one answer per prompt, except for the second call, which
+    returns one answer too few. That shows how the official code handles a
+    short response: `zip` drops the unanswered review silently.
+    """
+    import tempfile
+
+    import extraction.subjective_profile as subj
+    from extraction.subjective_profile import (
+        generate_review_aspects,
+        read_review_aspects,
+    )
+
+    reviews = pd.DataFrame(
+        [
+            {"title": "Great", "text": "Fun, long campaign"},
+            {"title": "Café", "text": "Too short \u2014 meh"},
+            {"title": "Okay", "text": "Good for travel"},
+            {"title": "Nope", "text": "Crashes often"},
+            {"title": "Fine", "text": "Art style is lovely"},
+        ]
+    )
+    calls: list[list[str]] = []
+
+    def fake_ask(
+        client, prompts, model="gpt-4o-mini", batch_process=True, json_schema=None, **kw
+    ):
+        calls.append(list(prompts))
+        n = len(calls)
+        answers = [f'{{"call": {n}, "i": {i}}}' for i in range(len(prompts))]
+        return answers[:-1] if n == 2 else answers
+
+    original = subj.ask_prompts
+    subj.ask_prompts = fake_ask
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = {
+                "review_aspects_prompt_path": str(
+                    official / "prompts" / "extract-aspects.txt"
+                ),
+                "review_aspects_save_path": str(Path(tmp) / "aspects.json"),
+            }
+            answers = generate_review_aspects(
+                None, reviews, "Video Games", paths, chunk_size=2
+            )
+            restored = read_review_aspects(paths)
+    finally:
+        subj.ask_prompts = original
+
+    oracle = {
+        "template": (official / "prompts" / "extract-aspects.txt").read_text(
+            encoding="utf-8"
+        ),
+        "dataset_domain": "Video Games",
+        "chunk_size": 2,
+        "reviews": reviews.to_dict(orient="records"),
+        "prompts_by_call": calls,
+        "answers": [[int(k), v] for k, v in answers.items()],
+        "restored": [[int(k), v] for k, v in restored.items()],
+    }
+    (out / "aspects.json").write_text(json.dumps(oracle, indent=2, ensure_ascii=False))
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--official", type=Path, required=True)
@@ -428,6 +493,7 @@ def main() -> None:
     write_adafs(args.out)
     write_rerank(args.out, args.official)
     write_extraction(args.out, args.official)
+    write_aspects(args.out, args.official)
 
     meta = {
         "python": platform.python_version(),
