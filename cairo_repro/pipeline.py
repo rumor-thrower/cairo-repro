@@ -45,6 +45,7 @@ from cairo_repro.dataset import (
 )
 from cairo_repro.evaluation import EvalResult, evaluate
 from cairo_repro.extraction import objective_table, parse_key_values, render_key_prompt
+from cairo_repro.model_inputs import entity_tables, gather_rows, row_positions
 from cairo_repro.selection import select_objectives
 from cairo_repro.text_features import (
     TextEncoder,
@@ -188,15 +189,6 @@ def profile_users(
     return pd.DataFrame(rows)
 
 
-def _positions(keys: pd.Series, index: pd.Index, kind: str) -> np.ndarray:
-    """Row position of each key in `index`; a missing key is an error, not NaN."""
-    pos = index.get_indexer(keys)
-    missing = pos < 0
-    if missing.any():
-        raise KeyError(f"no {kind} row for {np.asarray(keys)[missing][0]!r}")
-    return pos
-
-
 def _complete_or_empty(llm: ChatModel) -> Callable[[list[str]], list[str]]:
     """Batch call where a failed (None) answer becomes an empty string."""
     return lambda batch: [a or "" for a in llm.complete(batch)]
@@ -267,22 +259,11 @@ def run_profiler(
     vector_names = ["user_profile", *config.keys, *TEXT_META_FEATURES]
     item_vector_names = vector_names[1:]
 
-    # Per-entity tables, built once: row i of each matrix belongs to the i-th
-    # item (or user). Splits are then gathered by position, not row by row.
-    item_index = pd.Index(items["parent_asin"])
-    user_index = pd.Index(user_profiles["user_id"])
-    item_numeric = items[list(NUMERIC_FEATURES)].to_numpy(dtype=np.int64)
-    item_vecs = np.stack(
-        [np.stack(items[n].to_list()).astype(np.float32) for n in item_vector_names],
-        axis=1,
-    )
-    user_vecs = np.stack(
-        [np.asarray(e, dtype=np.float32) for e in user_profiles["embedding"]]
-    )
+    tables = entity_tables(items, user_profiles, NUMERIC_FEATURES, item_vector_names)
 
     def tensors(frame: pd.DataFrame) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-        item_rows = _positions(frame["parent_asin"], item_index, "item")
-        user_rows = _positions(frame["user_id"], user_index, "user")
+        item_rows = row_positions(tables.item_index, frame["parent_asin"], "item")
+        user_rows = row_positions(tables.user_index, frame["user_id"], "user")
         ids = np.array(
             [
                 [user_idx[u], asin_idx[a]]
@@ -290,10 +271,7 @@ def run_profiler(
             ],
             dtype=np.int64,
         )
-        cat = np.hstack([ids, item_numeric[item_rows]])
-        vec = np.concatenate(
-            [user_vecs[user_rows][:, None, :], item_vecs[item_rows]], axis=1
-        )
+        cat, vec = gather_rows(tables, user_rows, item_rows, ids)
         target = frame["label"].to_numpy(dtype=np.float32)
         return (
             torch.from_numpy(cat),
