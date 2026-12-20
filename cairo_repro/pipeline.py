@@ -188,6 +188,15 @@ def profile_users(
     return pd.DataFrame(rows)
 
 
+def _positions(keys: pd.Series, index: pd.Index, kind: str) -> np.ndarray:
+    """Row position of each key in `index`; a missing key is an error, not NaN."""
+    pos = index.get_indexer(keys)
+    missing = pos < 0
+    if missing.any():
+        raise KeyError(f"no {kind} row for {np.asarray(keys)[missing][0]!r}")
+    return pos
+
+
 def _complete_or_empty(llm: ChatModel) -> Callable[[list[str]], list[str]]:
     """Batch call where a failed (None) answer becomes an empty string."""
     return lambda batch: [a or "" for a in llm.complete(batch)]
@@ -255,36 +264,41 @@ def run_profiler(
     objectives = extract_objectives(item_meta, config, llm)
     items = encode_items(objectives, config.keys, encoder)
     user_profiles = profile_users(reviews, config, llm, encoder)
-    user_emb = {
-        u: np.asarray(e, dtype=np.float32)
-        for u, e in zip(
-            user_profiles["user_id"], user_profiles["embedding"], strict=True
-        )
-    }
-    item_by_asin = items.set_index("parent_asin", drop=False)
-
     vector_names = ["user_profile", *config.keys, *TEXT_META_FEATURES]
     item_vector_names = vector_names[1:]
 
+    # Per-entity tables, built once: row i of each matrix belongs to the i-th
+    # item (or user). Splits are then gathered by position, not row by row.
+    item_index = pd.Index(items["parent_asin"])
+    user_index = pd.Index(user_profiles["user_id"])
+    item_numeric = items[list(NUMERIC_FEATURES)].to_numpy(dtype=np.int64)
+    item_vecs = np.stack(
+        [np.stack(items[n].to_list()).astype(np.float32) for n in item_vector_names],
+        axis=1,
+    )
+    user_vecs = np.stack(
+        [np.asarray(e, dtype=np.float32) for e in user_profiles["embedding"]]
+    )
+
     def tensors(frame: pd.DataFrame) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-        cat, vec, target = [], [], []
-        for row in frame.itertuples(index=False):
-            item = item_by_asin.loc[row.parent_asin]
-            cat.append(
-                [user_idx[row.user_id], asin_idx[row.parent_asin]]
-                + [item[name] for name in NUMERIC_FEATURES]
-            )
-            vec.append(
-                np.stack(
-                    [user_emb[row.user_id]]
-                    + [np.asarray(item[n], dtype=np.float32) for n in item_vector_names]
-                )
-            )
-            target.append(float(row.label))
+        item_rows = _positions(frame["parent_asin"], item_index, "item")
+        user_rows = _positions(frame["user_id"], user_index, "user")
+        ids = np.array(
+            [
+                [user_idx[u], asin_idx[a]]
+                for u, a in zip(frame["user_id"], frame["parent_asin"], strict=True)
+            ],
+            dtype=np.int64,
+        )
+        cat = np.hstack([ids, item_numeric[item_rows]])
+        vec = np.concatenate(
+            [user_vecs[user_rows][:, None, :], item_vecs[item_rows]], axis=1
+        )
+        target = frame["label"].to_numpy(dtype=np.float32)
         return (
-            torch.tensor(cat, dtype=torch.long),
-            torch.from_numpy(np.stack(vec)),
-            torch.tensor(target),
+            torch.from_numpy(cat),
+            torch.from_numpy(vec),
+            torch.from_numpy(target),
         )
 
     parts = {name: tensors(frame) for name, frame in splits.items()}
