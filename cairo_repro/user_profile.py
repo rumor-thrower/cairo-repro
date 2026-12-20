@@ -1,0 +1,69 @@
+"""User profiles (paper 4.1): aggregate review extractions per user, then summarise.
+
+Mirrors `generate_user_profiles_text` in the official
+`extraction/subjective_profile.py`, minus the LLM call and the embedding model,
+which are passed in.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Sequence
+
+
+def group_extractions(
+    rows: Sequence[tuple[int, str]],
+    aspects: dict[int, str],
+) -> dict[str, str]:
+    """Join each user's review extractions with ";", in file order.
+
+    `rows` holds (review index, user_id) in file order. Users are returned in
+    sorted order, as pandas `groupby` does. A review without an aspect answer
+    raises, as the official code does under pandas 3 (`astype(str)` keeps NaN);
+    the port raises ValueError at this point instead of TypeError.
+    """
+    grouped: dict[str, list[str]] = {}
+    for idx, user in rows:
+        if idx not in aspects:
+            raise ValueError(f"no aspect answer for review index {idx} (user {user})")
+        grouped.setdefault(user, []).append(str(aspects[idx]))
+    return {user: ";".join(grouped[user]) for user in sorted(grouped)}
+
+
+def user_profile_prompt(template: str, dataset_domain: str, extractions: str) -> str:
+    return template.format(
+        dataset_domain=dataset_domain, review_extractions=extractions
+    )
+
+
+def collect_profiles(
+    prompts: Sequence[str],
+    ask: Callable[[list[str]], list[str]],
+    chunk_size: int,
+) -> list[str]:
+    """Ask in chunks and return the texts in prompt order.
+
+    Raises ValueError if the answers do not match the prompts in number, since
+    the official code fails when it assigns the column.
+    """
+    texts: list[str] = []
+    for start in range(0, len(prompts), chunk_size):
+        texts.extend(ask(list(prompts[start : start + chunk_size])))
+    if len(texts) != len(prompts):
+        raise ValueError(f"{len(texts)} answers for {len(prompts)} prompts")
+    return texts
+
+
+def profile_rows(
+    user_ids: Sequence[str],
+    texts: Sequence[str],
+    embed: Callable[[list[str]], list[Sequence[float]]],
+) -> list[dict[str, object]]:
+    vectors = embed(list(texts))
+    return [
+        {
+            "user_id": user,
+            "user_profile": text,
+            "embedding": [float(x) for x in vec],
+        }
+        for user, text, vec in zip(user_ids, texts, vectors, strict=True)
+    ]
