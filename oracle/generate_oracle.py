@@ -149,7 +149,7 @@ def main() -> None:
         "numpy": np.__version__,
         "pandas": pd.__version__,
         "device": "cpu",
-        "files": sorted(p.name for p in args.out.iterdir()),
+        "files": sorted(p.name for p in args.out.iterdir() if p.name != "meta.json"),
     }
     (args.out / "meta.json").write_text(json.dumps(meta, indent=2))
     print(f"wrote {len(meta['files'])} files to {args.out}")
