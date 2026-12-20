@@ -1,7 +1,7 @@
 """Profiler training (paper 4.2): alternating controller and backbone updates.
 
 Mirrors `profiler/train_fs.py` (`train`, `EarlyStopper`) of the official code,
-The validation batches are an iterable of
+for vector features. The validation batches are an iterable of
 (fields, target) pairs, as in the official DataLoader. Shuffling is left to the
 caller, so runs can be repeated exactly.
 """
@@ -122,14 +122,14 @@ def make_batches(
     cat: torch.Tensor | None = None,
 ) -> list[Batch]:
     """Fixed-order mini-batches. `cat` holds category ids (float or long), if any."""
+    if cat is None:
+        cat = torch.empty(len(target), 0)
     out: list[Batch] = []
     for sl in chunk_slices(len(target), batch_size):
         out.append(
             (
                 {
-                    "categorical": cat[sl]
-                    if cat is not None
-                    else torch.empty(len(target[sl]), 0),
+                    "categorical": cat[sl],
                     "vector": vec[sl],
                 },
                 target[sl],

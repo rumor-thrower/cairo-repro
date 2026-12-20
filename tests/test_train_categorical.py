@@ -8,7 +8,26 @@ from cairo_repro.train import Trainer, make_batches, state_snapshot
 
 @pytest.fixture(scope="module")
 def oracle(oracle_dir):
-    return np.load(oracle_dir / "train_step_cat.npz")
+    # NpzFile re-reads and decompresses a member on every access; load once.
+    with np.load(oracle_dir / "train_step_cat.npz") as z:
+        return {k: z[k] for k in z.files}
+
+
+@pytest.fixture(scope="module")
+def batches(oracle):
+    train_b = make_batches(
+        torch.from_numpy(oracle["x"]),
+        torch.from_numpy(oracle["y"]),
+        4,
+        cat=torch.from_numpy(oracle["c"]),
+    )
+    valid_b = make_batches(
+        torch.from_numpy(oracle["xv"]),
+        torch.from_numpy(oracle["yv"]),
+        4,
+        cat=torch.from_numpy(oracle["cv"]),
+    )
+    return train_b, valid_b
 
 
 def _model(arrays):
@@ -22,8 +41,8 @@ def _model(arrays):
         categorical_field_dims=[5, 4],
     )
     state = {
-        k[len("init/") :]: torch.from_numpy(np.array(arrays[k]))
-        for k in arrays.files
+        k.removeprefix("init/"): torch.from_numpy(v)
+        for k, v in arrays.items()
         if k.startswith("init/")
     }
     model.load_state_dict(state, strict=True)
@@ -37,7 +56,8 @@ def _assert_close(model, arrays, prefix, atol):
         )
 
 
-def test_two_epochs_with_categorical_match_official(oracle):
+def test_two_epochs_with_categorical_match_official(oracle, batches):
+    train_b, valid_b = batches
     model = _model(oracle)
     trainer = Trainer(
         model,
@@ -47,18 +67,6 @@ def test_two_epochs_with_categorical_match_official(oracle):
         controller=True,
         darts_frequency=2,
     )
-    train_b = make_batches(
-        torch.from_numpy(oracle["x"]),
-        torch.from_numpy(oracle["y"]),
-        4,
-        cat=torch.from_numpy(oracle["c"]),
-    )
-    valid_b = make_batches(
-        torch.from_numpy(oracle["xv"]),
-        torch.from_numpy(oracle["yv"]),
-        4,
-        cat=torch.from_numpy(oracle["cv"]),
-    )
     model.stage = 0
     trainer.run_epoch(train_b, valid_b)
     _assert_close(model, oracle, "pre", atol=1e-6)
@@ -67,21 +75,10 @@ def test_two_epochs_with_categorical_match_official(oracle):
     _assert_close(model, oracle, "search", atol=1e-6)
 
 
-def test_embedding_moves_in_pretrain(oracle):
+def test_embedding_moves_in_pretrain(oracle, batches):
+    train_b, valid_b = batches
     model = _model(oracle)
     trainer = Trainer(model, darts_frequency=2)
-    train_b = make_batches(
-        torch.from_numpy(oracle["x"]),
-        torch.from_numpy(oracle["y"]),
-        4,
-        cat=torch.from_numpy(oracle["c"]),
-    )
-    valid_b = make_batches(
-        torch.from_numpy(oracle["xv"]),
-        torch.from_numpy(oracle["yv"]),
-        4,
-        cat=torch.from_numpy(oracle["cv"]),
-    )
     model.stage = 0
     trainer.run_epoch(train_b, valid_b)
     assert not torch.equal(
