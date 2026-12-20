@@ -48,6 +48,18 @@ class StubLLM:
         return out
 
 
+class OracleEncoder:
+    """3-dim stand-in embedder, same as `write_selection` in the oracle script.
+
+    Its values must match the oracle's, so do not change the formula to make it
+    more "realistic"; use `HashEncoder` for generic test embeddings.
+    """
+
+    def encode(self, texts: list[str], **kwargs: object) -> dict[str, np.ndarray]:
+        vecs = [[float(len(t)), float(sum(map(ord, t)) % 97), 1.0] for t in texts]
+        return {"dense_vecs": np.array(vecs, dtype=np.float32)}
+
+
 class HashEncoder:
     """Deterministic 8-dim embedding of each text."""
 
