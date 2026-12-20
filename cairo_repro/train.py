@@ -1,7 +1,7 @@
 """Profiler training (paper 4.2): alternating controller and backbone updates.
 
 Mirrors `profiler/train_fs.py` (`train`, `EarlyStopper`) of the official code,
-for vector features. The validation batches are an iterable of
+The validation batches are an iterable of
 (fields, target) pairs, as in the official DataLoader. Shuffling is left to the
 caller, so runs can be repeated exactly.
 """
@@ -76,8 +76,11 @@ class Trainer:
 
     def _forward(self, batch: Batch) -> tuple[torch.Tensor, torch.Tensor]:
         fields, target = batch
-        vec = fields["vector"]
-        y_hat, _ = self.model(vec_field=vec if vec.numel() > 0 else None)
+        cat, vec = fields["categorical"], fields["vector"]
+        y_hat, _ = self.model(
+            cat_field=cat if cat.numel() > 0 else None,
+            vec_field=vec if vec.numel() > 0 else None,
+        )
         return self.criterion(y_hat, target.float()), y_hat
 
     def run_epoch(
@@ -113,15 +116,20 @@ class Trainer:
 
 
 def make_batches(
-    vec: torch.Tensor, target: torch.Tensor, batch_size: int
+    vec: torch.Tensor,
+    target: torch.Tensor,
+    batch_size: int,
+    cat: torch.Tensor | None = None,
 ) -> list[Batch]:
-    """Fixed-order mini-batches of vector features (no categorical features)."""
+    """Fixed-order mini-batches. `cat` holds category ids (float or long), if any."""
     out: list[Batch] = []
     for sl in chunk_slices(len(target), batch_size):
         out.append(
             (
                 {
-                    "categorical": torch.empty(len(target[sl]), 0),
+                    "categorical": cat[sl]
+                    if cat is not None
+                    else torch.empty(len(target[sl]), 0),
                     "vector": vec[sl],
                 },
                 target[sl],
