@@ -568,6 +568,116 @@ def write_user_profiles(out: Path, official: Path) -> None:
     )
 
 
+def write_train_step(out: Path, official: Path) -> None:
+    """Two training epochs (pretrain stage 0, then search stage 1), official `train`.
+
+    Dropout is 0 so the run is deterministic. Batches are fixed and not shuffled.
+    The validation loader has two batches for three training batches, so the
+    re-iteration path (StopIteration) runs too.
+    """
+    from profiler.AdaFS.model import AdaFS_hard
+    from profiler.train_fs import train
+
+    args = SimpleNamespace(
+        dropout=0.0, controller=True, useBN=True, k=4, useWeight=True, reWeight=True
+    )
+    torch.manual_seed(5)
+    model = AdaFS_hard(
+        args,
+        categorical_features=[],
+        vector_features=[f"v{i}" for i in range(6)],
+        categorical_field_dims=[],
+        vector_input_dim=5,
+        embed_dim=16,
+        mlp_dims=[64, 16],
+        device=torch.device("cpu"),
+    )
+    init = {k: v.detach().clone() for k, v in model.state_dict().items()}
+
+    gen = torch.Generator().manual_seed(7)
+    x = torch.randn(12, 6, 5, generator=gen)
+    y = (torch.rand(12, generator=gen) > 0.5).float()
+    xv = torch.randn(8, 6, 5, generator=gen)
+    yv = (torch.rand(8, generator=gen) > 0.5).float()
+
+    def batches(xs, ys, bs):
+        out_list = []
+        for s in range(0, len(ys), bs):
+            out_list.append(
+                (
+                    {
+                        "categorical": torch.empty(len(ys[s : s + bs]), 0),
+                        "vector": xs[s : s + bs],
+                    },
+                    ys[s : s + bs],
+                )
+            )
+        return out_list
+
+    train_b, valid_b = batches(x, y, 4), batches(xv, yv, 4)
+    lr, lr_darts, wd = 1e-3, 1e-3, 1e-6
+    opt = torch.optim.Adam(params=model.parameters(), lr=lr, weight_decay=wd)
+    opt_model = torch.optim.Adam(
+        params=[p for n, p in model.named_parameters() if "controller" not in n],
+        lr=lr,
+        weight_decay=wd,
+    )
+    opt_darts = torch.optim.Adam(
+        params=[p for n, p in model.named_parameters() if "controller" in n],
+        lr=lr_darts,
+        weight_decay=wd,
+    )
+    criterion = torch.nn.BCELoss()
+
+    model.stage = 0
+    train(
+        model,
+        torch.device("cpu"),
+        opt,
+        opt_model,
+        opt_darts,
+        train_b,
+        valid_b,
+        criterion,
+        100,
+        True,
+        2,
+    )
+    after_pre = {k: v.detach().clone() for k, v in model.state_dict().items()}
+
+    model.stage = 1
+    train(
+        model,
+        torch.device("cpu"),
+        opt,
+        opt_model,
+        opt_darts,
+        train_b,
+        valid_b,
+        criterion,
+        100,
+        True,
+        2,
+    )
+    after_search = {k: v.detach().clone() for k, v in model.state_dict().items()}
+
+    arrays = {"x": x.numpy(), "y": y.numpy(), "xv": xv.numpy(), "yv": yv.numpy()}
+    for prefix, state in (("init", init), ("pre", after_pre), ("search", after_search)):
+        for k, v in state.items():
+            arrays[f"{prefix}/{k}"] = v.numpy()
+    np.savez(out / "train_step.npz", **arrays)
+    hyper = {
+        "batch_size": 4,
+        "darts_frequency": 2,
+        "lr": lr,
+        "lr_darts": lr_darts,
+        "weight_decay": wd,
+        "dropout": 0.0,
+        "stages": ["pretrain", "search"],
+    }
+    (out / "train_step.json").write_text(json.dumps(hyper, indent=2))
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--official", type=Path, required=True)
@@ -584,6 +694,7 @@ def main() -> None:
     write_extraction(args.out, args.official)
     write_aspects(args.out, args.official)
     write_user_profiles(args.out, args.official)
+    write_train_step(args.out, args.official)
 
     meta = {
         "python": platform.python_version(),
