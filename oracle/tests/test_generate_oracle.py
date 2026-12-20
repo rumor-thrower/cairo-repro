@@ -219,6 +219,17 @@ def test_generator_reproduces_committed_adafs_categorical(generator, tmp_path):
 
 
 @needs_official
+def test_generator_reproduces_committed_train_step_categorical(generator, tmp_path):
+    np = pytest.importorskip("numpy")
+    generator.write_train_step_categorical(tmp_path, Path(CAIRO_OFFICIAL))
+    fresh = np.load(tmp_path / "train_step_cat.npz")
+    committed = np.load(DATA_DIR / "train_step_cat.npz")
+    assert sorted(fresh.files) == sorted(committed.files)
+    for name in committed.files:
+        assert np.allclose(fresh[name], committed[name], atol=1e-6), name
+
+
+@needs_official
 def test_generator_main_writes_meta_with_matching_file_list(
     generator, tmp_path, monkeypatch
 ):

@@ -758,6 +758,119 @@ def write_adafs_categorical(out: Path, official: Path) -> None:
     np.savez(out / "adafs_cat.npz", **arrays)
 
 
+def write_train_step_categorical(out: Path, official: Path) -> None:
+    """Two training epochs with categorical and vector features, official `train`.
+
+    Same schedule as `write_train_step`. The categorical ids are float32 in the
+    batches, as the official `AmazonDataset` returns them, and `train` casts them.
+    """
+    from profiler.AdaFS.model import AdaFS_hard
+    from profiler.train_fs import train
+
+    args = SimpleNamespace(
+        dropout=0.0, controller=True, useBN=True, k=4, useWeight=True, reWeight=True
+    )
+    torch.manual_seed(21)
+    model = AdaFS_hard(
+        args,
+        categorical_features=["c1", "c2"],
+        vector_features=[f"v{i}" for i in range(6)],
+        categorical_field_dims=[5, 4],
+        vector_input_dim=5,
+        embed_dim=16,
+        mlp_dims=[64, 16],
+        device=torch.device("cpu"),
+    )
+    init = {k: v.detach().clone() for k, v in model.state_dict().items()}
+
+    gen = torch.Generator().manual_seed(22)
+
+    def sample(n):
+        cat = torch.stack(
+            [
+                torch.randint(0, 5, (n,), generator=gen),
+                torch.randint(0, 4, (n,), generator=gen),
+            ],
+            dim=1,
+        ).float()
+        vec = torch.randn(n, 6, 5, generator=gen)
+        y = (torch.rand(n, generator=gen) > 0.5).float()
+        return cat, vec, y
+
+    c, x, y = sample(12)
+    cv, xv, yv = sample(8)
+
+    def batches(cs, xs, ys, bs):
+        out_list = []
+        for s in range(0, len(ys), bs):
+            out_list.append(
+                (
+                    {"categorical": cs[s : s + bs], "vector": xs[s : s + bs]},
+                    ys[s : s + bs],
+                )
+            )
+        return out_list
+
+    train_b, valid_b = batches(c, x, y, 4), batches(cv, xv, yv, 4)
+    lr, lr_darts, wd = 1e-3, 1e-3, 1e-6
+    opt = torch.optim.Adam(params=model.parameters(), lr=lr, weight_decay=wd)
+    opt_model = torch.optim.Adam(
+        params=[p for n, p in model.named_parameters() if "controller" not in n],
+        lr=lr,
+        weight_decay=wd,
+    )
+    opt_darts = torch.optim.Adam(
+        params=[p for n, p in model.named_parameters() if "controller" in n],
+        lr=lr_darts,
+        weight_decay=wd,
+    )
+    criterion = torch.nn.BCELoss()
+
+    model.stage = 0
+    train(
+        model,
+        torch.device("cpu"),
+        opt,
+        opt_model,
+        opt_darts,
+        train_b,
+        valid_b,
+        criterion,
+        100,
+        True,
+        2,
+    )
+    after_pre = {k: v.detach().clone() for k, v in model.state_dict().items()}
+    model.stage = 1
+    train(
+        model,
+        torch.device("cpu"),
+        opt,
+        opt_model,
+        opt_darts,
+        train_b,
+        valid_b,
+        criterion,
+        100,
+        True,
+        2,
+    )
+    after_search = {k: v.detach().clone() for k, v in model.state_dict().items()}
+
+    arrays = {
+        "c": c.numpy(),
+        "x": x.numpy(),
+        "y": y.numpy(),
+        "cv": cv.numpy(),
+        "xv": xv.numpy(),
+        "yv": yv.numpy(),
+    }
+    for prefix, state in (("init", init), ("pre", after_pre), ("search", after_search)):
+        for k, v in state.items():
+            arrays[f"{prefix}/{k}"] = v.numpy()
+    np.savez(out / "train_step_cat.npz", **arrays)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--official", type=Path, required=True)
@@ -777,6 +890,7 @@ def main() -> None:
     write_train_step(args.out, args.official)
     write_categorical(args.out, args.official)
     write_adafs_categorical(args.out, args.official)
+    write_train_step_categorical(args.out, args.official)
 
     meta = {
         "python": platform.python_version(),
