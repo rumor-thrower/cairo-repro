@@ -1,23 +1,32 @@
 """Reranking stage: prompt assembly, response parsing and rank lookup (paper 4.3).
 
-Mirrors the `selection` path of the official `reranking/prompt_builder.py`
-(`build_rerank_prompt`) and `reranking/main.py` (`_parse_ranking_asin`,
-`_gt_rank`). Ablations (`random`, `all`, `raw`) and `obj_for_sub` are not
-ported yet.
+Mirrors `reranking/prompt_builder.py` (`build_rerank_info`, `build_rerank_prompt`)
+and `reranking/main.py` (`_parse_ranking_asin`, `_gt_rank`) of the official code.
+All objective and subjective ablations are supported: objective `selection`,
+`random`, `all`, `raw`; subjective `selection`, `random`, `all`; and `obj_for_sub`.
+Random choices come from a caller-supplied `random.Random`, drawn in the same
+order as the official code draws from the global `random` module.
 """
 
 from __future__ import annotations
 
 import json
+import random
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from cairo_repro.extraction import strip_code_fences
 from cairo_repro.subjective import rank_traits
 
 # Metadata fields the official code reads when an item has no objective row.
 META_FEATURES = ("price", "average_rating", "rating_number")
+# Columns the official code never shows as objective features.
+OBJ_SKIP_COLS = frozenset({"parent_asin", "title"})
+RANDOM_OBJECTIVE_COUNT = 5
 NO_TRAIT = "N/A"
+TRAIT_LINE = '"Feature that can appeal to the user": "{}"'
+OBJECTIVE_MODES = ("selection", "random", "all", "raw")
+SUBJECTIVE_MODES = ("selection", "random", "all")
 
 
 @dataclass(frozen=True)
@@ -38,6 +47,7 @@ class Subjective:
     name: str
     description: str
     embedding: Sequence[float]
+    related_features: Sequence[str] = ()
 
 
 @dataclass(frozen=True)
@@ -57,45 +67,131 @@ class RerankInputs:
     max_history_len: int = 50
 
 
-def _selected_trait(inputs: RerankInputs, user_id: str, asin: str) -> str | None:
-    """Top trait text for (user, item) by dot product, or None if none is usable."""
-    if user_id not in inputs.user_embeddings:
-        return None
-    traits = [t for t in inputs.subjectives if t.parent_asin == asin]
-    if not traits:
-        return None
-    by_id = {t.trait_id: t for t in traits}
-    ranked = rank_traits(
-        inputs.user_embeddings[user_id],
-        [(t.trait_id, t.embedding) for t in traits],
-        "dot",
-    )
-    top = by_id[ranked[0]]
-    return f"{top.name}; {top.description}"
+@dataclass(frozen=True)
+class PromptOptions:
+    objective: str = "selection"
+    subjective: str = "selection"
+    obj_for_sub: bool = False
+    raw_meta: Mapping[str, str] | None = field(default=None, compare=False)
+
+    def __post_init__(self) -> None:
+        if self.objective not in OBJECTIVE_MODES:
+            raise ValueError(f"unknown objective ablation: {self.objective!r}")
+        if self.subjective not in SUBJECTIVE_MODES:
+            raise ValueError(f"unknown subjective ablation: {self.subjective!r}")
+
+    @property
+    def needs_rng(self) -> bool:
+        return self.objective == "random" or self.subjective == "random"
 
 
 def _title(inputs: RerankInputs, asin: str) -> str:
     return str(inputs.item_meta.get(asin, {}).get("title", asin))
 
 
-def _item_block(inputs: RerankInputs, user_id: str, asin: str) -> str:
-    """The JSON-like block for one item, as in the official `describe_item`."""
-    meta = inputs.item_meta.get(asin, {})
-    parts: dict[str, str] = {"Title": _title(inputs, asin)}
-    row = inputs.objectives.rows.get(asin)
-    for feat in inputs.masks.get(user_id, {}).get(asin, []):
-        value = None
-        if row is not None and feat in inputs.objectives.columns:
-            value = row.get(feat)
-        elif feat in META_FEATURES:
-            value = meta.get(feat)
-        if value is not None:
-            parts[feat] = str(value)
+def _top_trait(inputs: RerankInputs, user_id: str, asin: str) -> Subjective | None:
+    """Most similar trait to the user by dot product, or None if none is usable."""
+    if user_id not in inputs.user_embeddings:
+        return None
+    traits = [t for t in inputs.subjectives if t.parent_asin == asin]
+    if not traits:
+        return None
+    ranked = rank_traits(
+        inputs.user_embeddings[user_id],
+        [(t.trait_id, t.embedding) for t in traits],
+        "dot",
+    )
+    return next(t for t in traits if t.trait_id == ranked[0])
 
-    trait_text = _selected_trait(inputs, user_id, asin)
+
+def _subjective_texts(
+    inputs: RerankInputs,
+    user_id: str,
+    asins: Sequence[str],
+    opts: PromptOptions,
+    rng: random.Random | None,
+) -> tuple[dict[str, list[str]], dict[str, list[str]]]:
+    """Trait texts per item and the related objective features (obj_for_sub).
+
+    Random draws happen first, one per item with traits, in the order of `asins`.
+    """
+    texts: dict[str, list[str]] = {}
+    related: dict[str, list[str]] = {}
+    for asin in asins:
+        traits = [t for t in inputs.subjectives if t.parent_asin == asin]
+        if opts.subjective == "selection":
+            top = _top_trait(inputs, user_id, asin)
+            if top is not None:
+                texts[asin] = [f"{top.name}; {top.description}"]
+                if opts.obj_for_sub:
+                    related[asin] = list(top.related_features)
+        elif opts.subjective == "random":
+            if traits:
+                pick = _require_rng(rng).choice(traits)
+                texts[asin] = [f"{pick.name}; {pick.description}"]
+        else:  # all
+            if traits:
+                texts[asin] = [f"{t.name}; {t.description}" for t in traits]
+    return texts, related
+
+
+def _require_rng(rng: random.Random | None) -> random.Random:
+    if rng is None:
+        raise ValueError("a random ablation needs an explicit random.Random")
+    return rng
+
+
+def _objective_parts(
+    inputs: RerankInputs,
+    user_id: str,
+    asin: str,
+    opts: PromptOptions,
+    related: Sequence[str],
+    rng: random.Random | None,
+) -> dict[str, str]:
+    """`Feature -> value` lines for one item, in the official order."""
+    parts: dict[str, str] = {"Title": _title(inputs, asin)}
+    meta = inputs.item_meta.get(asin, {})
+    row = inputs.objectives.rows.get(asin)
+
+    if opts.objective == "selection":
+        adafs = list(inputs.masks.get(user_id, {}).get(asin, []))
+        adafs_set = set(adafs)
+        chosen = adafs + [f for f in related if f not in adafs_set]
+        for feat in chosen:
+            value = None
+            if row is not None and feat in inputs.objectives.columns:
+                value = row.get(feat)
+            elif feat in META_FEATURES:
+                value = meta.get(feat)
+            if value is not None:
+                parts[feat] = str(value)
+
+    elif opts.objective in ("random", "all"):
+        if row is not None:
+            cols = [c for c in inputs.objectives.columns if c not in OBJ_SKIP_COLS]
+            if opts.objective == "random":
+                cols = _require_rng(rng).sample(
+                    cols, min(RANDOM_OBJECTIVE_COUNT, len(cols))
+                )
+            for feat in cols:
+                value = row.get(feat)
+                if value is not None:
+                    parts[feat] = str(value)
+
+    else:  # raw
+        raw = (opts.raw_meta or {}).get(asin, "")
+        if raw:
+            parts["Item Metadata"] = raw
+
+    return parts
+
+
+def _item_block(parts: Mapping[str, str], asin: str, texts: Sequence[str]) -> str:
+    """The JSON-like block for one item, as in the official `describe_item`."""
     obj_lines = "\n".join(f'"{k}": "{v}"' for k, v in parts.items())
-    sub_line = f'"Feature that can appeal to the user": "{trait_text or NO_TRAIT}"'
-    inner = "{\n" + f'"parent_asin": "{asin}"\n' + obj_lines + "\n" + sub_line + "\n}"
+    sub_lines = "\n".join(TRAIT_LINE.format(t) for t in (texts or [NO_TRAIT]))
+    inner = "{\n" + f'"parent_asin": "{asin}"\n' + obj_lines + "\n" + sub_lines + "\n}"
     return f'"{asin}": {inner}'
 
 
@@ -104,17 +200,33 @@ def build_rerank_prompt(
     inputs: RerankInputs,
     template: str,
     user_profile_text: str | None = None,
+    options: PromptOptions = PromptOptions(),
+    rng: random.Random | None = None,
 ) -> tuple[str, dict[str, str]]:
     """Fill the rerank template. Returns (prompt, asin -> title for candidates).
 
-    `template` must already have its `{dataset_domain}` filled in.
+    `template` must already have its `{dataset_domain}` filled in. `rng` is needed
+    only for the `random` ablations; it is consumed in the official order.
     """
-    history = sample.history[-inputs.max_history_len :]
+    history = list(sample.history)[-inputs.max_history_len :]
     candidates = list(sample.candidates)
     user = sample.user_id
+    all_asins = list(dict.fromkeys(history + candidates))
 
-    history_blocks = "\n\n".join(_item_block(inputs, user, a) for a in history)
-    candidate_blocks = "\n\n".join(_item_block(inputs, user, a) for a in candidates)
+    texts, related = _subjective_texts(inputs, user, all_asins, options, rng)
+
+    def blocks(asins: Sequence[str]) -> str:
+        return "\n\n".join(
+            _item_block(
+                _objective_parts(inputs, user, a, options, related.get(a, []), rng),
+                a,
+                texts.get(a, []),
+            )
+            for a in asins
+        )
+
+    history_blocks = blocks(history)
+    candidate_blocks = blocks(candidates)
     asin_list = "[" + ",\n".join(f'"{a}"' for a in candidates) + "]"
 
     kwargs = {
