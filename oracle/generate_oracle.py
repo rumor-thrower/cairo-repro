@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import json
 import platform
+import random
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -1238,6 +1239,96 @@ def write_selection(out: Path, official: Path) -> None:
     np.savez(out / "selection.npz", **state)
 
 
+def write_split(out: Path, official: Path) -> None:
+    """Leave-two-out split and negative sampling (official `profiler/main.py`).
+
+    `construct_dataset` loads BGE-M3, so the split lines are copied from it.
+    `add_negative_samples` is called as it is. The official pool is built
+    from a Python set, so its order depends on hash seeds. Here each pool is
+    sorted, and the global `random` is seeded, so the package's sorted pool
+    with `random.Random(seed)` gives the same draws.
+    """
+    from profiler.main import add_negative_samples
+
+    rows = [
+        (u, a, t)
+        for u, a, t in [
+            ("U1", "A1", 10),
+            ("U1", "A2", 20),
+            ("U1", "A3", 30),
+            ("U1", "A4", 40),
+            ("U2", "A2", 5),
+            ("U2", "A5", 6),
+            ("U2", "A1", 7),
+            ("U3", "A3", 1),
+            ("U3", "A5", 2),
+            ("U4", "A4", 9),
+            ("U4", "A6", 8),
+            ("U4", "A1", 3),
+            ("U4", "A2", 4),
+            ("U4", "A3", 11),
+            ("U4", "A5", 12),
+        ]
+    ]
+    interactions = pd.DataFrame(rows, columns=["user_id", "parent_asin", "timestamp"])
+
+    interactions_df = interactions.sort_values(["user_id", "timestamp"])
+    interactions_df["rank"] = interactions_df.groupby("user_id").cumcount(
+        ascending=False
+    )
+    test_df = interactions_df[interactions_df["rank"] == 0].drop(
+        ["rank", "timestamp"], axis=1
+    )
+    valid_df = interactions_df[interactions_df["rank"] == 1].drop(
+        ["rank", "timestamp"], axis=1
+    )
+    train_df = interactions_df[interactions_df["rank"] >= 2].drop(
+        ["rank", "timestamp"], axis=1
+    )
+
+    unique_items = set(interactions_df["parent_asin"].unique())
+    pool = {}
+    for user in interactions_df["user_id"].unique():
+        user_items = set(
+            interactions_df[interactions_df["user_id"] == user]["parent_asin"]
+        )
+        pool[user] = sorted(unique_items - user_items)
+
+    n_neg = 2
+    random.seed(123)
+    train_out = add_negative_samples(train_df, pool, n_neg)
+    valid_out = add_negative_samples(valid_df, pool, n_neg)
+    test_out = add_negative_samples(test_df, pool, n_neg)
+
+    user_id_to_int = {u: i for i, u in enumerate(interactions_df["user_id"].unique())}
+    asin_to_int = {a: i for i, a in enumerate(interactions_df["parent_asin"].unique())}
+
+    def records(df):
+        return [
+            {
+                "user_id": str(r.user_id),
+                "parent_asin": str(r.parent_asin),
+                "label": int(r.label),
+            }
+            for r in df.itertuples(index=False)
+        ]
+
+    oracle = {
+        "interactions": [
+            {"user_id": u, "parent_asin": a, "timestamp": t} for u, a, t in rows
+        ],
+        "n_neg_per_pos": n_neg,
+        "seed": 123,
+        "pool": pool,
+        "train": records(train_out),
+        "valid": records(valid_out),
+        "test": records(test_out),
+        "user_id_to_int": user_id_to_int,
+        "parent_asin_to_int": asin_to_int,
+    }
+    (out / "split.json").write_text(json.dumps(oracle, indent=2, ensure_ascii=False))
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--official", type=Path, required=True)
@@ -1261,6 +1352,7 @@ def main() -> None:
     write_evaluation(args.out, args.official)
     write_ablation(args.out, args.official)
     write_selection(args.out, args.official)
+    write_split(args.out, args.official)
 
     meta = {
         "python": platform.python_version(),
