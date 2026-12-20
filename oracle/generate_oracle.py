@@ -719,6 +719,45 @@ def write_categorical(out: Path, official: Path) -> None:
     )
 
 
+def write_adafs_categorical(out: Path, official: Path) -> None:
+    """AdaFS_hard with two categorical and six vector features (eval, stage 1)."""
+    from profiler.AdaFS.model import AdaFS_hard
+
+    args = SimpleNamespace(
+        dropout=0.0, controller=True, useBN=True, k=4, useWeight=True, reWeight=True
+    )
+    torch.manual_seed(11)
+    model = AdaFS_hard(
+        args,
+        categorical_features=["c1", "c2"],
+        vector_features=[f"v{i}" for i in range(6)],
+        categorical_field_dims=[5, 4],
+        vector_input_dim=5,
+        embed_dim=16,
+        mlp_dims=[64, 16],
+        device=torch.device("cpu"),
+    )
+    model.stage = 1
+    model.eval()
+    gen = torch.Generator().manual_seed(12)
+    cat = torch.stack(
+        [
+            torch.randint(0, 5, (4,), generator=gen),
+            torch.randint(0, 4, (4,), generator=gen),
+        ],
+        dim=1,
+    )
+    vec = torch.randn(4, 6, 5, generator=gen)
+    with torch.no_grad():
+        scores, mask = model(cat_field=cat, vec_field=vec)
+    arrays = {f"state/{k}": v.detach().numpy() for k, v in model.state_dict().items()}
+    arrays["cat"] = cat.numpy()
+    arrays["vec"] = vec.numpy()
+    arrays["scores"] = scores.numpy()
+    arrays["mask"] = mask.numpy()
+    np.savez(out / "adafs_cat.npz", **arrays)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--official", type=Path, required=True)
@@ -737,6 +776,7 @@ def main() -> None:
     write_user_profiles(args.out, args.official)
     write_train_step(args.out, args.official)
     write_categorical(args.out, args.official)
+    write_adafs_categorical(args.out, args.official)
 
     meta = {
         "python": platform.python_version(),
