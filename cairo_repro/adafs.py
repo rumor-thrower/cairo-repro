@@ -1,9 +1,9 @@
-"""Objective feature selector (AdaFS_hard, paper 4.2), inference path only.
+"""Objective feature selector (AdaFS_hard, paper 4.2), vector features only.
 
 Ported from the official `profiler/AdaFS/model.py` for vector features and the
 controller-on stage (stage 1). Module and attribute names match the official
 ones so that the official state dict loads with `strict=True`.
-Categorical features, training and the DARTS-style update are not ported yet.
+Categorical features are not ported yet.
 """
 
 from __future__ import annotations
@@ -74,6 +74,7 @@ class AdaFSHard(nn.Module):
         dropout: float = 0.2,
         use_weight: bool = True,
         re_weight: bool = True,
+        controller: bool = True,
     ):
         super().__init__()
         mlp_dims = [64, 16] if mlp_dims is None else mlp_dims
@@ -82,6 +83,9 @@ class AdaFSHard(nn.Module):
         self.k = k
         self.use_weight = use_weight
         self.re_weight = re_weight
+        self.use_controller = controller
+        # Official convention: -1 = not set, 0 = pretrain, 1 = search (mask applied).
+        self.stage = -1
         self.vec_projections = nn.ModuleList(
             nn.Linear(vector_input_dim, embed_dim) for _ in range(num_vec)
         )
@@ -92,20 +96,27 @@ class AdaFSHard(nn.Module):
         self.BN = nn.BatchNorm1d(embed_dim)
 
     def forward(self, vec_field: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-        """vec_field: (batch, num_vec, vector_input_dim). Returns (scores, mask)."""
+        """vec_field: (batch, num_vec, vector_input_dim).
+
+        Returns (scores, mask). mask is None unless the controller is on and stage == 1.
+        """
         embs = [
             self.vec_projections[i](vec_field[:, i, :]) for i in range(self.num_vec)
         ]
         field = torch.stack(embs, dim=2)  # (batch, embed_dim, num_vec)
         field = self.BN(field)
 
-        weight = self.controller(field)  # (batch, num_vec)
-        index, kw = kmax_pooling(weight, self.k)
-        if self.re_weight:
-            kw = kw / kw.sum(dim=1, keepdim=True)
-        mask = torch.zeros_like(weight)
-        mask = mask.scatter_(1, index, kw if self.use_weight else torch.ones_like(kw))
+        mask = None
+        if self.use_controller and self.stage == 1:
+            weight = self.controller(field)  # (batch, num_vec)
+            index, kw = kmax_pooling(weight, self.k)
+            if self.re_weight:
+                kw = kw / kw.sum(dim=1, keepdim=True)
+            mask = torch.zeros_like(weight)
+            mask = mask.scatter_(
+                1, index, kw if self.use_weight else torch.ones_like(kw)
+            )
+            field = field * mask.unsqueeze(1)
 
-        field = field * mask.unsqueeze(1)
         scores = torch.sigmoid(self.mlp(field.flatten(start_dim=1).float()).squeeze(1))
         return scores, mask

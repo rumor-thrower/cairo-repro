@@ -1,0 +1,137 @@
+"""Profiler training (paper 4.2): alternating controller and backbone updates.
+
+Mirrors `profiler/train_fs.py` (`train`, `EarlyStopper`) of the official code,
+for vector features. The validation batches are an iterable of
+(fields, target) pairs, as in the official DataLoader. Shuffling is left to the
+caller, so runs can be repeated exactly.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Sequence
+from typing import Any
+
+import torch
+from torch import nn
+
+from cairo_repro.adafs import AdaFSHard
+
+Batch = tuple[dict[str, torch.Tensor], torch.Tensor]
+
+
+class EarlyStopper:
+    """Stop after `num_trials` epochs without a better accuracy (as official)."""
+
+    def __init__(self, num_trials: int, save: Callable[[], None]):
+        self.num_trials = num_trials
+        self.trial_counter = 0
+        self.best_accuracy = 0.0
+        self.save = save
+
+    def is_continuable(self, accuracy: float) -> bool:
+        if accuracy > self.best_accuracy:
+            self.best_accuracy = accuracy
+            self.trial_counter = 0
+            self.save()
+            return True
+        if self.trial_counter + 1 < self.num_trials:
+            self.trial_counter += 1
+            return True
+        return False
+
+
+class Trainer:
+    """Holds the three Adam optimizers across epochs, as the official `main` does."""
+
+    def __init__(
+        self,
+        model: AdaFSHard,
+        *,
+        lr: float = 1e-3,
+        lr_darts: float = 1e-3,
+        weight_decay: float = 1e-6,
+        controller: bool = True,
+        darts_frequency: int = 1,
+    ):
+        self.model = model
+        self.controller = controller
+        self.darts_frequency = darts_frequency
+        named = list(model.named_parameters())
+        self.opt_all = torch.optim.Adam(
+            params=[p for _, p in named], lr=lr, weight_decay=weight_decay
+        )
+        self.opt_model = torch.optim.Adam(
+            params=[p for n, p in named if "controller" not in n],
+            lr=lr,
+            weight_decay=weight_decay,
+        )
+        self.opt_darts = torch.optim.Adam(
+            params=[p for n, p in named if "controller" in n],
+            lr=lr_darts,
+            weight_decay=weight_decay,
+        )
+        self.criterion = nn.BCELoss()
+
+    def _forward(self, batch: Batch) -> tuple[torch.Tensor, torch.Tensor]:
+        fields, target = batch
+        vec = fields["vector"]
+        y_hat, _ = self.model(vec_field=vec if vec.numel() > 0 else None)
+        return self.criterion(y_hat, target.float()), y_hat
+
+    def run_epoch(
+        self,
+        train_batches: Sequence[Batch],
+        valid_batches: Sequence[Batch],
+    ) -> float:
+        """One epoch. Returns the mean training loss. Stage is read from the model."""
+        if not valid_batches:
+            raise ValueError("valid_batches must not be empty")
+        model = self.model
+        model.train()
+        valid_iter = iter(valid_batches)
+        total = 0.0
+        for i, batch in enumerate(train_batches):
+            loss, _ = self._forward(batch)
+            model.zero_grad()
+            loss.backward()
+            total += loss.item()
+
+            if not self.controller:
+                self.opt_all.step()
+            if self.controller and model.stage == 0:
+                self.opt_model.step()
+            if self.controller and model.stage == 1:
+                self.opt_model.step()
+                if (i + 1) % self.darts_frequency == 0:
+                    try:
+                        valid_batch = next(valid_iter)
+                    except StopIteration:
+                        valid_iter = iter(valid_batches)
+                        valid_batch = next(valid_iter)
+                    loss_val, _ = self._forward(valid_batch)
+                    model.zero_grad()
+                    loss_val.backward()
+                    self.opt_darts.step()
+        return total / max(len(train_batches), 1)
+
+
+def make_batches(
+    vec: torch.Tensor, target: torch.Tensor, batch_size: int
+) -> list[Batch]:
+    """Fixed-order mini-batches of vector features (no categorical features)."""
+    out: list[Batch] = []
+    for s in range(0, len(target), batch_size):
+        out.append(
+            (
+                {
+                    "categorical": torch.empty(len(target[s : s + batch_size]), 0),
+                    "vector": vec[s : s + batch_size],
+                },
+                target[s : s + batch_size],
+            )
+        )
+    return out
+
+
+def state_snapshot(model: nn.Module) -> dict[str, Any]:
+    return {k: v.detach().clone() for k, v in model.state_dict().items()}

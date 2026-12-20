@@ -22,6 +22,7 @@ def loaded(oracle_dir):
         if name.startswith("state/")
     }
     model.load_state_dict(state, strict=True)  # names and shapes must match
+    model.stage = 1  # search stage: the controller mask is applied
     model.eval()
     return model, data
 
