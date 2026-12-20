@@ -200,6 +200,14 @@ def test_generator_reproduces_committed_train_step(generator, tmp_path):
 
 
 @needs_official
+def test_generator_reproduces_committed_categorical(generator, tmp_path):
+    generator.write_categorical(tmp_path, Path(CAIRO_OFFICIAL))
+    assert json.loads((tmp_path / "categorical.json").read_text()) == _load_json(
+        "categorical.json"
+    )
+
+
+@needs_official
 def test_generator_main_writes_meta_with_matching_file_list(
     generator, tmp_path, monkeypatch
 ):

@@ -678,6 +678,47 @@ def write_train_step(out: Path, official: Path) -> None:
     (out / "train_step.json").write_text(json.dumps(hyper, indent=2))
 
 
+def write_categorical(out: Path, official: Path) -> None:
+    """Numeric metadata binning (`convert_numeric_to_categorical`) and its encoding.
+
+    Covers missing values, strings that fail to parse, NaN and negative inputs,
+    so edge behaviour of the official code is recorded as it is.
+    """
+    from profiler.convert_num_cat import convert_numeric_to_categorical
+    from profiler.preprocess import _encode_numeric_feature_list
+
+    grid = [0.0, 0.5, 1.0, 2.0, 3.9, 4.5, 5.0, 9.99, 25.0, 120.5, 1200.0, 1e6]
+    binned = {
+        feature: [
+            int(v) for v in convert_numeric_to_categorical(np.array(grid), feature)
+        ]
+        for feature in ("price", "average_rating", "rating_number")
+    }
+    raw_cases = {
+        "price": [None, "9.99", 0, 1200.5, "n/a", 3.9, 1e6, "", 0.0],
+        "average_rating": [None, "4.5", 0, 3.9, "bad", 5, 1.0],
+        "rating_number": [None, "12", 7, 0, 100000, "x", 1],
+    }
+    encoded = {f: _encode_numeric_feature_list(v, f) for f, v in raw_cases.items()}
+    nan_case = _encode_numeric_feature_list([float("nan"), 3.0], "price")
+    try:
+        convert_numeric_to_categorical(np.array([1.0]), "store")
+        unsupported = "no error"
+    except ValueError as exc:
+        unsupported = f"ValueError: {exc}"
+    oracle = {
+        "grid": grid,
+        "binned": binned,
+        "raw_cases": raw_cases,
+        "encoded": encoded,
+        "nan_case": {"raw": ["nan", 3.0], "encoded": nan_case},
+        "unsupported_feature": unsupported,
+    }
+    (out / "categorical.json").write_text(
+        json.dumps(oracle, indent=2, ensure_ascii=False)
+    )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--official", type=Path, required=True)
@@ -695,6 +736,7 @@ def main() -> None:
     write_aspects(args.out, args.official)
     write_user_profiles(args.out, args.official)
     write_train_step(args.out, args.official)
+    write_categorical(args.out, args.official)
 
     meta = {
         "python": platform.python_version(),
