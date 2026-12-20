@@ -1118,6 +1118,126 @@ def write_ablation(out: Path, official: Path) -> None:
     (out / "ablation.json").write_text(json.dumps(oracle, indent=2, ensure_ascii=False))
 
 
+def write_selection(out: Path, official: Path) -> None:
+    """Text-feature encoding and `select_objectives` from the official code.
+
+    The encoder is a stub with the same `encode` signature as BGE-M3. The
+    AdaFS model is the official `AdaFS_hard` with a seeded init, switched to
+    search stage so that the controller mask is returned. Its state dict is
+    stored so the package model can load the same weights.
+    """
+    from profiler.AdaFS.model import AdaFS_hard
+    from profiler.preprocess import _encode_text_feature_list, get_null_text_embedding
+    from refinement.construct_history import select_objectives
+
+    class Encoder:
+        def encode(self, texts, **kw):
+            vecs = [[float(len(t)), float(sum(map(ord, t)) % 97), 1.0] for t in texts]
+            return {"dense_vecs": np.array(vecs, dtype=np.float32)}
+
+    enc = Encoder()
+    no_info = get_null_text_embedding(enc)
+    text_cases = {}
+    for name, raw in {
+        "mixed": ["Action", None, "Puzzle", "Action"],
+        "all_none": [None, None],
+        "numbers": [3, "Board", 2.5],
+    }.items():
+        vecs = _encode_text_feature_list(raw, enc, no_info)
+        text_cases[name] = {
+            "raw": [None if r is None else str(r) for r in raw],
+            "vectors": [[float(x) for x in np.asarray(v)] for v in vecs],
+        }
+    text_cases["no_info"] = [float(x) for x in no_info]
+
+    args = SimpleNamespace(
+        dropout=0.0, controller=True, useBN=True, k=2, useWeight=True, reWeight=True
+    )
+    cat_names = ["user_id", "parent_asin", "average_rating", "rating_number", "price"]
+    vec_names = ["user_profile", "Genre", "main_category", "store"]
+    item_vec = ["Genre", "main_category", "store"]
+    item_cat = ["average_rating", "rating_number", "price"]
+    cat_dims = [3, 4, 5, 6, 4]
+    torch.manual_seed(51)
+    model = AdaFS_hard(
+        args=args,
+        categorical_features=cat_names,
+        vector_features=vec_names,
+        categorical_field_dims=cat_dims,
+        vector_input_dim=3,
+        embed_dim=16,
+        mlp_dims=[64, 16],
+        device=torch.device("cpu"),
+    )
+    model.stage = 1
+    model.eval()
+
+    gen = np.random.default_rng(3)
+    items = {"I1": (2, 1, 3), "I2": (0, 4, 1), "I3": (3, 2, 0), "I4": (1, 3, 2)}
+    encoded_rows = []
+    for asin, (ar, rn, pr) in items.items():
+        encoded_rows.append(
+            {
+                "parent_asin": asin,
+                "Genre": gen.normal(size=3).astype(np.float32),
+                "main_category": gen.normal(size=3).astype(np.float32),
+                "store": gen.normal(size=3).astype(np.float32),
+                "average_rating": ar,
+                "rating_number": rn,
+                "price": pr,
+            }
+        )
+    users = ["U1", "U2", "U3"]
+    user_emb = {u: gen.normal(size=3).astype(np.float32).tolist() for u in users}
+    user_profiles = pd.DataFrame(
+        [{"user_id": u, "embedding": user_emb[u]} for u in users]
+    )
+    # Duplicate (U1, I1) and a missing ASIN (I9) exercise dedup and the skip path.
+    pairs = [
+        ("U1", "I1"),
+        ("U1", "I2"),
+        ("U2", "I3"),
+        ("U3", "I4"),
+        ("U3", "I2"),
+        ("U2", "I1"),
+        ("U1", "I1"),
+        ("U3", "I9"),
+    ]
+    pu = [p[0] for p in pairs]
+    pi = [p[1] for p in pairs]
+    selected = select_objectives(
+        model,
+        torch.device("cpu"),
+        pu,
+        pi,
+        pd.DataFrame(encoded_rows),
+        user_profiles,
+        vec_names,
+        cat_names,
+        item_vec,
+        item_cat,
+    )
+    oracle = {
+        "text_cases": text_cases,
+        "categorical_names": cat_names,
+        "vector_names": vec_names,
+        "item_vector_names": item_vec,
+        "item_categorical_names": item_cat,
+        "categorical_dims": cat_dims,
+        "encoded_rows": [
+            {k: (v.tolist() if isinstance(v, np.ndarray) else v) for k, v in r.items()}
+            for r in encoded_rows
+        ],
+        "user_profiles": user_emb,
+        "pairs": [list(p) for p in pairs],
+        "selected": selected,
+    }
+    text = json.dumps(oracle, indent=2, ensure_ascii=False)
+    (out / "selection.json").write_text(text)
+    state = {k: v.detach().numpy() for k, v in model.state_dict().items()}
+    np.savez(out / "selection.npz", **state)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--official", type=Path, required=True)
@@ -1140,6 +1260,7 @@ def main() -> None:
     write_train_step_categorical(args.out, args.official)
     write_evaluation(args.out, args.official)
     write_ablation(args.out, args.official)
+    write_selection(args.out, args.official)
 
     meta = {
         "python": platform.python_version(),
