@@ -33,7 +33,7 @@ import numpy as np
 import pandas as pd
 import torch
 
-from cairo_repro.adafs import AdaFSHard
+from cairo_repro.adafs import PRETRAIN, SEARCH, AdaFSHard
 from cairo_repro.aspects import collect_aspects, review_prompt
 from cairo_repro.categorical import NUMERIC_FEATURES, encode_numeric_feature
 from cairo_repro.chunking import chunk_slices
@@ -324,12 +324,12 @@ def run_profiler(
         categorical_field_dims=dims,
     )
     trainer = Trainer(model, lr=config.lr, controller=True)
-    schedule = ((0, config.pretrain_epochs), (1, config.search_epochs))
+    schedule = ((PRETRAIN, config.pretrain_epochs), (SEARCH, config.search_epochs))
     history = fit_schedule(
         trainer, batches["train"], batches["valid"], schedule, config.num_trials
     )
 
-    test = evaluate(model, batches["test"], stage=1)
+    test = evaluate(model, batches["test"], stage=SEARCH)
     test_pairs = splits["test"]
     selected = select_objectives(
         model,

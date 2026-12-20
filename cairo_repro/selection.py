@@ -15,7 +15,7 @@ import numpy as np
 import pandas as pd
 import torch
 
-from cairo_repro.adafs import AdaFSHard
+from cairo_repro.adafs import SEARCH, AdaFSHard
 from cairo_repro.model_inputs import (
     ID_COLUMNS,
     USER_VECTOR,
@@ -88,7 +88,7 @@ def select_objectives(
             _, mask = model(
                 cat_field=cat_all[start:stop].to(device),
                 vec_field=vec_all[start:stop].to(device),
-                stage=1,
+                stage=SEARCH,
             )
             if mask is None:
                 raise ValueError("model gave no mask: the controller is off")

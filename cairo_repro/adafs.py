@@ -80,6 +80,11 @@ def kmax_pooling(x: torch.Tensor, k: int) -> tuple[torch.Tensor, torch.Tensor]:
     return index, x.gather(1, index)
 
 
+# Official stage convention (-1 = not set); the mask is only produced in SEARCH.
+PRETRAIN = 0
+SEARCH = 1
+
+
 class AdaFSHard(nn.Module):
     """AdaFS with hard top-k masking over categorical and vector features."""
 
@@ -143,7 +148,7 @@ class AdaFSHard(nn.Module):
         field = self.BN(field)
 
         mask = None
-        if self.use_controller and stage == 1:
+        if self.use_controller and stage == SEARCH:
             weight = self.controller(field)
             index, kw = kmax_pooling(weight, self.k)
             if self.re_weight:

@@ -15,7 +15,7 @@ from typing import Any
 import torch
 from torch import nn
 
-from cairo_repro.adafs import AdaFSHard
+from cairo_repro.adafs import PRETRAIN, SEARCH, AdaFSHard
 from cairo_repro.chunking import chunk_slices
 
 Batch = tuple[dict[str, torch.Tensor], torch.Tensor]
@@ -117,9 +117,9 @@ class Trainer:
 
             if not self.controller:
                 self.opt_all.step()
-            elif stage == 0:
+            elif stage == PRETRAIN:
                 self.opt_model.step()
-            elif stage == 1:
+            elif stage == SEARCH:
                 self.opt_model.step()
                 if (i + 1) % self.darts_frequency == 0:
                     loss_val, _ = self._forward(next(valid_cycle), stage)
