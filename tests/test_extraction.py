@@ -81,3 +81,9 @@ def test_numeric_meta_coercion():
 def test_subjective_rows_match_official(oracle, encode):
     got = subjective_rows(oracle["subjective_profiles"], encode)
     assert _norm(got) == _norm(oracle["subjective_records"])
+
+
+def test_fenced_response_parses_like_plain(oracle):
+    fenced = "```json\n" + oracle["canned_responses"][0] + "\n```"
+    got = parse_key_values(fenced, oracle["item_ids"][0])
+    assert got == oracle["extracted"][0]

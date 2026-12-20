@@ -143,3 +143,12 @@ def test_parse_non_object_json_returns_empty():
 def test_gt_rank_matches_official_oracle(oracle):
     for case in oracle["gt_rank_cases"]:
         assert gt_rank(case["ranked"], case["gt"], case["n"]) == case["rank"]
+
+
+def test_parse_strips_code_fences():
+    raw = '```json\n{"ranking": [{"asin": "C2"}, "C1"]}\n```'
+    assert parse_ranking(raw, ["C1", "C2"]) == ["C2", "C1"]
+
+
+def test_parse_none_returns_empty():
+    assert parse_ranking(None, ["C1"]) == []

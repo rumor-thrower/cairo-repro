@@ -55,9 +55,12 @@ def parse_key_values(response: str | None, item_id: str) -> dict[str, Any] | Non
 
     Returns None for an invalid or missing response, so the caller can skip the
     item (the official code prints and skips). `parent_asin` comes first.
+    Code fences around the JSON are stripped first.
     """
+    if response is None:
+        return None
     try:
-        obj = json.loads(response)  # type: ignore[arg-type]
+        obj = json.loads(strip_code_fences(response))
         flat = {
             item["feature_name"]: {
                 "feature_value": item["feature_value"],

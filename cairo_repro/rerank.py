@@ -12,6 +12,7 @@ import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
+from cairo_repro.extraction import strip_code_fences
 from cairo_repro.subjective import rank_traits
 
 # Metadata fields the official code reads when an item has no objective row.
@@ -133,14 +134,17 @@ def parse_ranking(raw: str, candidates: Sequence[str]) -> list[str]:
     """Candidate ASINs in the order the model ranked them.
 
     Accepts entries as objects with "asin" or as bare strings. Drops unknown
-    and repeated ASINs and strips whitespace. Invalid JSON gives [].
+    and repeated ASINs and strips whitespace. Code fences are stripped first.
+    Invalid JSON gives [].
     Deviations from the official parser, which is not reached by any oracle
     case: non-object JSON (e.g. "null") and non-list "ranking" give [] here
     instead of raising, and non-string "asin" values are skipped.
     """
+    if not isinstance(raw, str):
+        return []
     try:
-        parsed = json.loads(raw)
-    except (json.JSONDecodeError, TypeError):
+        parsed = json.loads(strip_code_fences(raw))
+    except json.JSONDecodeError:
         return []
     if not isinstance(parsed, dict):
         return []
