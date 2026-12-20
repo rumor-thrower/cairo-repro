@@ -871,6 +871,82 @@ def write_train_step_categorical(out: Path, official: Path) -> None:
     np.savez(out / "train_step_cat.npz", **arrays)
 
 
+def write_evaluation(out: Path, official: Path) -> None:
+    """Official `test` (AUC, log-loss, masks) and sklearn metrics on hand-made cases."""
+    from profiler.AdaFS.model import AdaFS_hard
+    from profiler.train_fs import test
+    from sklearn.metrics import log_loss, roc_auc_score
+
+    cases = [
+        {"y": [0, 1, 1, 0, 1], "p": [0.2, 0.8, 0.8, 0.5, 0.1]},
+        {"y": [1, 0, 1, 0], "p": [0.9, 0.9, 0.1, 0.1]},
+        {"y": [0, 1, 0, 1, 1, 0], "p": [0.0, 1.0, 0.3, 0.7, 0.0, 1.0]},
+        {"y": [1, 1, 0], "p": [0.3, 0.6, 0.6]},
+    ]
+    metric_cases = []
+    for c in cases:
+        metric_cases.append(
+            {
+                "y": c["y"],
+                "p": c["p"],
+                "auc": float(roc_auc_score(c["y"], c["p"])),
+                "logloss": float(log_loss(c["y"], c["p"])),
+            }
+        )
+    import warnings
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        single_class_auc = float(roc_auc_score([1, 1, 1], [0.1, 0.2, 0.3]))
+
+    args = SimpleNamespace(
+        dropout=0.0, controller=True, useBN=True, k=4, useWeight=True, reWeight=True
+    )
+    torch.manual_seed(41)
+    model = AdaFS_hard(
+        args,
+        categorical_features=["c1", "c2"],
+        vector_features=[f"v{i}" for i in range(6)],
+        categorical_field_dims=[5, 4],
+        vector_input_dim=5,
+        embed_dim=16,
+        mlp_dims=[64, 16],
+        device=torch.device("cpu"),
+    )
+    model.stage = 1
+    gen = torch.Generator().manual_seed(42)
+    n = 10
+    cat = torch.stack(
+        [
+            torch.randint(0, 5, (n,), generator=gen),
+            torch.randint(0, 4, (n,), generator=gen),
+        ],
+        dim=1,
+    ).float()
+    vec = torch.randn(n, 6, 5, generator=gen)
+    y = torch.tensor([1, 0, 1, 0, 0, 1, 1, 0, 1, 0]).float()
+    loader = [
+        ({"categorical": cat[s : s + 4], "vector": vec[s : s + 4]}, y[s : s + 4])
+        for s in range(0, n, 4)
+    ]
+    auc, logloss, _, masks = test(model, loader, torch.device("cpu"))
+
+    arrays = {f"state/{k}": v.detach().numpy() for k, v in model.state_dict().items()}
+    arrays["cat"], arrays["vec"], arrays["y"] = cat.numpy(), vec.numpy(), y.numpy()
+    arrays["masks"] = masks.numpy()
+    np.savez(out / "evaluation.npz", **arrays)
+    result = {
+        "metric_cases": metric_cases,
+        "single_class_auc": single_class_auc,  # NaN: sklearn warns, does not raise
+        "official_test": {
+            "auc": float(auc),
+            "logloss": float(logloss),
+            "batch_size": 4,
+        },
+    }
+    (out / "evaluation.json").write_text(json.dumps(result, indent=2))
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--official", type=Path, required=True)
@@ -891,6 +967,7 @@ def main() -> None:
     write_categorical(args.out, args.official)
     write_adafs_categorical(args.out, args.official)
     write_train_step_categorical(args.out, args.official)
+    write_evaluation(args.out, args.official)
 
     meta = {
         "python": platform.python_version(),

@@ -230,6 +230,18 @@ def test_generator_reproduces_committed_train_step_categorical(generator, tmp_pa
 
 
 @needs_official
+def test_generator_reproduces_committed_evaluation(generator, tmp_path):
+    np = pytest.importorskip("numpy")
+    generator.write_evaluation(tmp_path, Path(CAIRO_OFFICIAL))
+    fresh = json.loads((tmp_path / "evaluation.json").read_text())
+    assert fresh == _load_json("evaluation.json")
+    fresh_npz = np.load(tmp_path / "evaluation.npz")
+    committed = np.load(DATA_DIR / "evaluation.npz")
+    for name in committed.files:
+        assert np.allclose(fresh_npz[name], committed[name], atol=1e-6), name
+
+
+@needs_official
 def test_generator_main_writes_meta_with_matching_file_list(
     generator, tmp_path, monkeypatch
 ):
