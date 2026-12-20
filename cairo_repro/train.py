@@ -8,6 +8,7 @@ caller, so runs can be repeated exactly.
 
 from __future__ import annotations
 
+import itertools
 from collections.abc import Callable, Sequence
 from typing import Any
 
@@ -15,6 +16,7 @@ import torch
 from torch import nn
 
 from cairo_repro.adafs import AdaFSHard
+from cairo_repro.chunking import chunk_slices
 
 Batch = tuple[dict[str, torch.Tensor], torch.Tensor]
 
@@ -88,7 +90,7 @@ class Trainer:
             raise ValueError("valid_batches must not be empty")
         model = self.model
         model.train()
-        valid_iter = iter(valid_batches)
+        valid_cycle = itertools.cycle(valid_batches)
         total = 0.0
         for i, batch in enumerate(train_batches):
             loss, _ = self._forward(batch)
@@ -98,17 +100,12 @@ class Trainer:
 
             if not self.controller:
                 self.opt_all.step()
-            if self.controller and model.stage == 0:
+            elif model.stage == 0:
                 self.opt_model.step()
-            if self.controller and model.stage == 1:
+            elif model.stage == 1:
                 self.opt_model.step()
                 if (i + 1) % self.darts_frequency == 0:
-                    try:
-                        valid_batch = next(valid_iter)
-                    except StopIteration:
-                        valid_iter = iter(valid_batches)
-                        valid_batch = next(valid_iter)
-                    loss_val, _ = self._forward(valid_batch)
+                    loss_val, _ = self._forward(next(valid_cycle))
                     model.zero_grad()
                     loss_val.backward()
                     self.opt_darts.step()
@@ -120,14 +117,14 @@ def make_batches(
 ) -> list[Batch]:
     """Fixed-order mini-batches of vector features (no categorical features)."""
     out: list[Batch] = []
-    for s in range(0, len(target), batch_size):
+    for sl in chunk_slices(len(target), batch_size):
         out.append(
             (
                 {
-                    "categorical": torch.empty(len(target[s : s + batch_size]), 0),
-                    "vector": vec[s : s + batch_size],
+                    "categorical": torch.empty(len(target[sl]), 0),
+                    "vector": vec[sl],
                 },
-                target[s : s + batch_size],
+                target[sl],
             )
         )
     return out

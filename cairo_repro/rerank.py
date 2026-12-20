@@ -73,25 +73,25 @@ def _selected_trait(inputs: RerankInputs, user_id: str, asin: str) -> str | None
     return f"{top.name}; {top.description}"
 
 
-def _item_block(
-    inputs: RerankInputs,
-    user_id: str,
-    asin: str,
-    trait_text: str | None,
-) -> str:
+def _title(inputs: RerankInputs, asin: str) -> str:
+    return str(inputs.item_meta.get(asin, {}).get("title", asin))
+
+
+def _item_block(inputs: RerankInputs, user_id: str, asin: str) -> str:
     """The JSON-like block for one item, as in the official `describe_item`."""
-    title = inputs.item_meta.get(asin, {}).get("title", asin)
-    parts: dict[str, str] = {"Title": str(title)}
+    meta = inputs.item_meta.get(asin, {})
+    parts: dict[str, str] = {"Title": _title(inputs, asin)}
     row = inputs.objectives.rows.get(asin)
     for feat in inputs.masks.get(user_id, {}).get(asin, []):
         value = None
         if row is not None and feat in inputs.objectives.columns:
             value = row.get(feat)
         elif feat in META_FEATURES:
-            value = inputs.item_meta.get(asin, {}).get(feat)
+            value = meta.get(feat)
         if value is not None:
             parts[feat] = str(value)
 
+    trait_text = _selected_trait(inputs, user_id, asin)
     obj_lines = "\n".join(f'"{k}": "{v}"' for k, v in parts.items())
     sub_line = f'"Feature that can appeal to the user": "{trait_text or NO_TRAIT}"'
     inner = "{\n" + f'"parent_asin": "{asin}"\n' + obj_lines + "\n" + sub_line + "\n}"
@@ -108,19 +108,12 @@ def build_rerank_prompt(
 
     `template` must already have its `{dataset_domain}` filled in.
     """
-    history = list(sample.history)[-inputs.max_history_len :]
+    history = sample.history[-inputs.max_history_len :]
     candidates = list(sample.candidates)
     user = sample.user_id
 
-    def trait(asin: str) -> str | None:
-        return _selected_trait(inputs, user, asin)
-
-    history_blocks = "\n\n".join(
-        _item_block(inputs, user, a, trait(a)) for a in history
-    )
-    candidate_blocks = "\n\n".join(
-        _item_block(inputs, user, a, trait(a)) for a in candidates
-    )
+    history_blocks = "\n\n".join(_item_block(inputs, user, a) for a in history)
+    candidate_blocks = "\n\n".join(_item_block(inputs, user, a) for a in candidates)
     asin_list = "[" + ",\n".join(f'"{a}"' for a in candidates) + "]"
 
     kwargs = {
@@ -132,7 +125,7 @@ def build_rerank_prompt(
         kwargs["user_profile"] = user_profile_text
     prompt = template.format(**kwargs)
 
-    titles = {a: str(inputs.item_meta.get(a, {}).get("title", a)) for a in candidates}
+    titles = {a: _title(inputs, a) for a in candidates}
     return prompt, titles
 
 
@@ -156,6 +149,7 @@ def parse_ranking(raw: str, candidates: Sequence[str]) -> list[str]:
         return []
 
     valid = set(candidates)
+    seen: set[str] = set()
     ranked: list[str] = []
     for entry in entries:
         if isinstance(entry, dict):
@@ -167,7 +161,8 @@ def parse_ranking(raw: str, candidates: Sequence[str]) -> list[str]:
         if not isinstance(asin, str):
             continue
         asin = asin.strip()
-        if asin in valid and asin not in ranked:
+        if asin in valid and asin not in seen:
+            seen.add(asin)
             ranked.append(asin)
     return ranked
 
@@ -175,6 +170,6 @@ def parse_ranking(raw: str, candidates: Sequence[str]) -> list[str]:
 def gt_rank(ranked: Sequence[str], gt: str, n_candidates: int) -> int:
     """1-indexed rank of the ground truth; n_candidates if it was not ranked."""
     try:
-        return list(ranked).index(gt) + 1
+        return ranked.index(gt) + 1
     except ValueError:
         return n_candidates

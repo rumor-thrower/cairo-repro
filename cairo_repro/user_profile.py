@@ -9,6 +9,8 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 
+from cairo_repro.chunking import chunk_slices
+
 
 def group_extractions(
     rows: Sequence[tuple[int, str]],
@@ -46,8 +48,8 @@ def collect_profiles(
     the official code fails when it assigns the column.
     """
     texts: list[str] = []
-    for start in range(0, len(prompts), chunk_size):
-        texts.extend(ask(list(prompts[start : start + chunk_size])))
+    for sl in chunk_slices(len(prompts), chunk_size):
+        texts.extend(ask(list(prompts[sl])))
     if len(texts) != len(prompts):
         raise ValueError(f"{len(texts)} answers for {len(prompts)} prompts")
     return texts

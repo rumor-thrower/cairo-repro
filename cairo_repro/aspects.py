@@ -10,6 +10,8 @@ from __future__ import annotations
 import json
 from collections.abc import Callable, Mapping, Sequence
 
+from cairo_repro.chunking import chunk_slices
+
 
 def review_prompt(template: str, dataset_domain: str, title: str, text: str) -> str:
     """Fill the aspect prompt with the review as `json.dumps` of title and text.
@@ -35,10 +37,8 @@ def collect_aspects(
     if len(indices) != len(prompts):
         raise ValueError("indices and prompts must have the same length")
     answers: dict[int, str] = {}
-    for start in range(0, len(prompts), chunk_size):
-        chunk_idx = indices[start : start + chunk_size]
-        chunk_prompts = list(prompts[start : start + chunk_size])
-        for idx, answer in zip(chunk_idx, ask(chunk_prompts)):
+    for sl in chunk_slices(len(prompts), chunk_size):
+        for idx, answer in zip(indices[sl], ask(list(prompts[sl]))):
             answers[idx] = answer
     return answers
 
