@@ -479,6 +479,95 @@ def write_aspects(out: Path, official: Path) -> None:
     (out / "aspects.json").write_text(json.dumps(oracle, indent=2, ensure_ascii=False))
 
 
+def write_user_profiles(out: Path, official: Path) -> None:
+    """User profile text (LLM stubbed) and embedding (BGE-M3 replaced by a stub).
+
+    Row order within a user is file order, not index order. A review with no
+    aspect answer makes the official code raise, because pandas 3 `astype(str)`
+    keeps NaN; that outcome is recorded as well.
+    """
+    import tempfile
+
+    import extraction.subjective_profile as subj
+    from extraction.subjective_profile import generate_user_profiles_text
+
+    rows = [(2, "U1"), (0, "U1"), (1, "U2"), (3, "U3"), (4, "U3")]  # (index, user)
+    reviews = pd.DataFrame(
+        {"user_id": [u for _, u in rows], "text": ["t"] * len(rows)},
+        index=[i for i, _ in rows],
+    )
+    aspects = {
+        0: '{"category_preference": "fantasy"}',
+        1: '{"category_preference": "racing"}',
+        2: '{"category_preference": "puzzles"}',
+        3: '{"category_preference": "strategy"}',
+        4: '{"category_preference": "tactics"}',
+    }
+    template = (official / "prompts" / "extract-user-profile.txt").read_text(
+        encoding="utf-8"
+    )
+    calls: list[list[str]] = []
+
+    def fake_ask(
+        client,
+        prompts,
+        model="gpt-4o-mini",
+        batch_process=True,
+        response_format_type=None,
+        **kw,
+    ):
+        calls.append(list(prompts))
+        return [f"Profile {len(calls)}.{i}." for i in range(len(prompts))]
+
+    class Encoder:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def encode(self, texts):
+            vecs = [[float(len(t)), float(sum(map(ord, t)) % 97)] for t in texts]
+            return {"dense_vecs": np.array(vecs, dtype=np.float32)}
+
+    original_ask, original_model = subj.ask_prompts, subj.BGEM3FlagModel
+    subj.ask_prompts, subj.BGEM3FlagModel = fake_ask, Encoder
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = {
+                "user_profile_prompt_path": str(
+                    official / "prompts" / "extract-user-profile.txt"
+                ),
+                "user_profiles_save_path": str(Path(tmp) / "users.json"),
+            }
+            table = generate_user_profiles_text(
+                None, reviews.copy(), aspects, "Video Games", paths, chunk_size=2
+            )
+            good_calls = [list(c) for c in calls]
+            calls.clear()
+            missing = {k: v for k, v in aspects.items() if k != 4}
+            try:
+                generate_user_profiles_text(
+                    None, reviews.copy(), missing, "Video Games", paths, chunk_size=2
+                )
+                missing_outcome = "no error"
+            except Exception as exc:  # recorded as the official behaviour
+                missing_outcome = f"{type(exc).__name__}: {exc}"
+    finally:
+        subj.ask_prompts, subj.BGEM3FlagModel = original_ask, original_model
+
+    oracle = {
+        "template": template,
+        "dataset_domain": "Video Games",
+        "chunk_size": 2,
+        "rows": rows,
+        "aspects": [[k, v] for k, v in aspects.items()],
+        "prompts_by_call": good_calls,
+        "records": table.to_dict(orient="records"),
+        "missing_aspect_outcome": missing_outcome,
+    }
+    (out / "user_profiles.json").write_text(
+        json.dumps(oracle, indent=2, ensure_ascii=False, default=str)
+    )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--official", type=Path, required=True)
@@ -494,6 +583,7 @@ def main() -> None:
     write_rerank(args.out, args.official)
     write_extraction(args.out, args.official)
     write_aspects(args.out, args.official)
+    write_user_profiles(args.out, args.official)
 
     meta = {
         "python": platform.python_version(),

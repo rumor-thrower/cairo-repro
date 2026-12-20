@@ -182,6 +182,13 @@ def test_generator_reproduces_committed_aspects(generator, tmp_path):
 
 
 @needs_official
+def test_generator_reproduces_committed_user_profiles(generator, tmp_path):
+    generator.write_user_profiles(tmp_path, Path(CAIRO_OFFICIAL))
+    fresh = json.loads((tmp_path / "user_profiles.json").read_text())
+    assert fresh == _load_json("user_profiles.json")
+
+
+@needs_official
 def test_generator_main_writes_meta_with_matching_file_list(
     generator, tmp_path, monkeypatch
 ):
