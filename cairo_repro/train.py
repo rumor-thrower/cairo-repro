@@ -21,6 +21,18 @@ from cairo_repro.chunking import chunk_slices
 Batch = tuple[dict[str, torch.Tensor], torch.Tensor]
 
 
+def forward_batch(
+    model: nn.Module, batch: Batch
+) -> tuple[torch.Tensor, torch.Tensor | None]:
+    """Run the model on one batch. An empty field tensor is passed as absent (None)."""
+    fields, _ = batch
+    cat, vec = fields["categorical"], fields["vector"]
+    return model(
+        cat_field=cat if cat.numel() > 0 else None,
+        vec_field=vec if vec.numel() > 0 else None,
+    )
+
+
 class EarlyStopper:
     """Stop after `num_trials` epochs without a better accuracy (as official)."""
 
@@ -75,12 +87,8 @@ class Trainer:
         self.criterion = nn.BCELoss()
 
     def _forward(self, batch: Batch) -> tuple[torch.Tensor, torch.Tensor]:
-        fields, target = batch
-        cat, vec = fields["categorical"], fields["vector"]
-        y_hat, _ = self.model(
-            cat_field=cat if cat.numel() > 0 else None,
-            vec_field=vec if vec.numel() > 0 else None,
-        )
+        _, target = batch
+        y_hat, _ = forward_batch(self.model, batch)
         return self.criterion(y_hat, target.float()), y_hat
 
     def run_epoch(

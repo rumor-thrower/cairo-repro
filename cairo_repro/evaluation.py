@@ -12,42 +12,36 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 
 import numpy as np
+import numpy.typing as npt
 import torch
 from torch import nn
 
-from cairo_repro.train import Batch
+from cairo_repro.train import Batch, forward_batch
 
 
-def roc_auc(y_true: Iterable[float], y_score: Iterable[float]) -> float:
+def roc_auc(y_true: npt.ArrayLike, y_score: npt.ArrayLike) -> float:
     """Binary ROC AUC with tied scores averaged. NaN if only one class is present.
 
     Same convention as sklearn, which warns and returns NaN in that case.
     """
-    y = np.asarray(list(y_true), dtype=float)
-    s = np.asarray(list(y_score), dtype=float)
+    y = np.asarray(y_true, dtype=float)
+    s = np.asarray(y_score, dtype=float)
     pos = y == 1
     n_pos = int(pos.sum())
     n_neg = len(y) - n_pos
     if n_pos == 0 or n_neg == 0:
         return float("nan")
-    order = np.argsort(s, kind="mergesort")
-    ranks = np.empty(len(s), dtype=float)
-    sorted_s = s[order]
-    i = 0
-    while i < len(s):
-        j = i
-        while j + 1 < len(s) and sorted_s[j + 1] == sorted_s[i]:
-            j += 1
-        ranks[order[i : j + 1]] = (i + j) / 2 + 1  # average of 1-based ranks i+1..j+1
-        i = j + 1
-    rank_sum = ranks[pos].sum()
+    # A tie group of size c ending at 1-based rank C gets average rank C - (c - 1) / 2.
+    _, inverse, counts = np.unique(s, return_inverse=True, return_counts=True)
+    group_avg_rank = np.cumsum(counts) - (counts - 1) / 2
+    rank_sum = group_avg_rank[inverse][pos].sum()
     return float((rank_sum - n_pos * (n_pos + 1) / 2) / (n_pos * n_neg))
 
 
-def log_loss(y_true: Iterable[float], y_prob: Iterable[float]) -> float:
+def log_loss(y_true: npt.ArrayLike, y_prob: npt.ArrayLike) -> float:
     """Binary cross-entropy, probabilities clipped to [eps, 1 - eps] (float64 eps)."""
-    y = np.asarray(list(y_true), dtype=float)
-    p = np.asarray(list(y_prob), dtype=float)
+    y = np.asarray(y_true, dtype=float)
+    p = np.asarray(y_prob, dtype=float)
     eps = np.finfo(np.float64).eps
     p = np.clip(p, eps, 1 - eps)
     return float(-np.mean(y * np.log(p) + (1 - y) * np.log(1 - p)))
@@ -67,23 +61,22 @@ def evaluate(model: nn.Module, batches: Iterable[Batch]) -> EvalResult:
     controller on) and stacked into one tensor in batch order.
     """
     model.eval()
-    targets: list[float] = []
-    predicts: list[float] = []
+    targets: list[torch.Tensor] = []
+    predicts: list[torch.Tensor] = []
     masks: list[torch.Tensor] = []
     with torch.no_grad():
         for fields, target in batches:
-            cat, vec = fields["categorical"], fields["vector"]
-            y_hat, mask = model(
-                cat_field=cat if cat.numel() > 0 else None,
-                vec_field=vec if vec.numel() > 0 else None,
-            )
-            targets.extend(target.tolist())
-            predicts.extend(y_hat.tolist())
+            y_hat, mask = forward_batch(model, (fields, target))
+            targets.append(target.cpu())
+            predicts.append(y_hat.cpu())
             if mask is not None:
                 masks.append(mask)
+    # Convert once at the end rather than per batch; float64 matches the sklearn oracle.
+    y_true = torch.cat(targets).double().numpy() if targets else np.empty(0)
+    y_prob = torch.cat(predicts).double().numpy() if predicts else np.empty(0)
     stacked = torch.cat(masks, dim=0) if masks else None
     return EvalResult(
-        auc=roc_auc(targets, predicts),
-        logloss=log_loss(targets, predicts),
+        auc=roc_auc(y_true, y_prob),
+        logloss=log_loss(y_true, y_prob),
         masks=stacked,
     )
