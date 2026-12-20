@@ -254,6 +254,166 @@ def write_rerank(out: Path, official: Path) -> None:
     (out / "rerank.json").write_text(json.dumps(oracle, indent=2, ensure_ascii=False))
 
 
+def write_extraction(out: Path, official: Path) -> None:
+    """Key extraction, objective table and subjective table, with the LLM stubbed.
+
+    `ask_prompts` is replaced by a stub that returns canned responses (one valid,
+    one invalid JSON, one None), so the official parsing and table code runs as is.
+    """
+    import tempfile
+
+    import extraction.objective_profile as objective_mod
+    from extraction.objective_profile import (
+        extract_key_values,
+        generate_objective_profiles,
+    )
+    from extraction.subjective_profile import generate_subjective_profiles_df
+
+    features = [
+        {"feature_name": "Brand", "feature_description": "brand name"},
+        {"feature_name": "Color", "feature_description": "main color"},
+    ]
+    aggregated_keys = "```json\n" + json.dumps(features) + "\n```"
+    descriptions = [
+        '{"title": "Red Mug", "description": "A ceramic mug by Acme"}',
+        '{"title": "Blue Cup", "description": "Plastic cup"}',
+        '{"title": "Green Bowl", "description": "Bowl"}',
+    ]
+    item_ids = ["A1", "A2", "A3"]
+    canned = [
+        json.dumps(
+            {
+                "extracted_values": [
+                    {
+                        "feature_name": "Brand",
+                        "feature_value": "Acme",
+                        "feature_value_reason": "described",
+                    },
+                    {
+                        "feature_name": "Color",
+                        "feature_value": None,
+                        "feature_value_reason": None,
+                    },
+                ]
+            }
+        ),
+        "not json",
+        None,
+    ]
+    captured: list[str] = []
+
+    def fake_ask(
+        client, prompts, model="gpt-4o-mini", batch_process=True, json_schema=None, **kw
+    ):
+        captured.extend(prompts)
+        return canned[: len(prompts)]
+
+    class Encoder:
+        """Deterministic stand-in for BGE-M3: returns dense_vecs only."""
+
+        def encode(self, texts):
+            vecs = [[float(len(t)), float(sum(map(ord, t)) % 97)] for t in texts]
+            return {"dense_vecs": np.array(vecs, dtype=np.float32)}
+
+    original = objective_mod.ask_prompts
+    objective_mod.ask_prompts = fake_ask
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = {
+                "extract_keys_prompt_path": str(
+                    official / "prompts" / "extract-obj.txt"
+                ),
+                "extracted_values_save_path": str(Path(tmp) / "extracted.jsonl"),
+                "objective_profiles_save_path": str(Path(tmp) / "objective.jsonl"),
+            }
+            extracted = extract_key_values(
+                None, "Video Games", descriptions, item_ids, aggregated_keys, paths
+            )
+            meta = pd.DataFrame(
+                [
+                    {
+                        "parent_asin": "A1",
+                        "title": "Red Mug",
+                        "main_category": "Home",
+                        "average_rating": "4.5",
+                        "rating_number": 12,
+                        "price": "9.99",
+                        "store": "Acme",
+                    },
+                    {
+                        "parent_asin": "A2",
+                        "title": "Blue Cup",
+                        "main_category": "Home",
+                        "average_rating": "n/a",
+                        "rating_number": 3,
+                        "price": None,
+                        "store": "Cupco",
+                    },
+                ]
+            )
+            objective_df = generate_objective_profiles(extracted, meta, paths)
+    finally:
+        objective_mod.ask_prompts = original
+
+    subjective_profiles = [
+        {
+            "parent_asin": "A1",
+            "profiles": [
+                {
+                    "ID": "s1",
+                    "Name": "Sturdy",
+                    "Description": "holds up to daily use",
+                    "Evidence_Rationale": "x",
+                },
+                {
+                    "ID": "s2",
+                    "Name": "Cozy",
+                    "Description": "warm feel",
+                    "Evidence_Rationale": "y",
+                },
+            ],
+        },
+        {
+            "parent_asin": "A2",
+            "profiles": [
+                {
+                    "ID": "s3",
+                    "Name": "Light",
+                    "Description": "easy to carry",
+                    "Evidence_Rationale": "z",
+                },
+            ],
+        },
+    ]
+    subjective_df = generate_subjective_profiles_df(subjective_profiles, Encoder(), {})
+
+    oracle = {
+        "features": features,
+        "aggregated_keys": aggregated_keys,
+        "descriptions": descriptions,
+        "item_ids": item_ids,
+        "canned_responses": canned,
+        "prompts": captured,
+        "extracted": extracted,
+        "key_template": (official / "prompts" / "extract-obj.txt").read_text(
+            encoding="utf-8"
+        ),
+        "meta_rows": meta.astype(object)
+        .where(meta.notna(), None)
+        .to_dict(orient="records"),
+        "subjective_profiles": subjective_profiles,
+        "objective_records": objective_df.astype(object)
+        .where(objective_df.notna(), None)
+        .to_dict(orient="records"),
+        "subjective_records": subjective_df.astype(object)
+        .where(subjective_df.notna(), None)
+        .to_dict(orient="records"),
+    }
+    (out / "extraction.json").write_text(
+        json.dumps(oracle, indent=2, ensure_ascii=False, default=str)
+    )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--official", type=Path, required=True)
@@ -267,6 +427,7 @@ def main() -> None:
     write_rank_subjectives(args.out)
     write_adafs(args.out)
     write_rerank(args.out, args.official)
+    write_extraction(args.out, args.official)
 
     meta = {
         "python": platform.python_version(),

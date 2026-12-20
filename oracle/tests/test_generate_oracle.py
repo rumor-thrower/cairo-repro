@@ -168,6 +168,13 @@ def test_generator_reproduces_committed_rerank(generator, tmp_path):
 
 
 @needs_official
+def test_generator_reproduces_committed_extraction(generator, tmp_path):
+    generator.write_extraction(tmp_path, Path(CAIRO_OFFICIAL))
+    fresh = json.loads((tmp_path / "extraction.json").read_text())
+    assert fresh == _load_json("extraction.json")
+
+
+@needs_official
 def test_generator_main_writes_meta_with_matching_file_list(
     generator, tmp_path, monkeypatch
 ):
