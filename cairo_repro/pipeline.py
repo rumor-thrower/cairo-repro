@@ -25,7 +25,7 @@ from __future__ import annotations
 import json
 import random
 import warnings
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -35,7 +35,8 @@ import torch
 
 from cairo_repro.adafs import AdaFSHard
 from cairo_repro.aspects import collect_aspects, review_prompt
-from cairo_repro.categorical import encode_numeric_feature
+from cairo_repro.categorical import NUMERIC_FEATURES, encode_numeric_feature
+from cairo_repro.chunking import chunk_slices
 from cairo_repro.dataset import (
     add_negative_samples,
     id_maps,
@@ -58,7 +59,6 @@ from cairo_repro.user_profile import (
     user_profile_prompt,
 )
 
-NUMERIC_FEATURES = ("average_rating", "rating_number", "price")
 TEXT_META_FEATURES = ("main_category", "store")
 DESCRIPTION_FIELDS = ("title", "features", "description", "details")
 CATEGORICAL_ORDER = ("user_id", "parent_asin", *NUMERIC_FEATURES)
@@ -100,8 +100,6 @@ class PipelineConfig:
 
 @dataclass
 class PipelineResult:
-    auc: float
-    logloss: float
     test: EvalResult
     selected: dict[str, dict[str, list[str]]]
     categorical_dims: list[int]
@@ -125,18 +123,19 @@ def extract_objectives(
     llm: ChatModel,
 ) -> list[dict[str, Any]]:
     """Objective table rows (one per item) from one LLM call per item."""
+    keys = list(config.keys)
     prompts = [
         render_key_prompt(
             config.templates.extraction,
             config.dataset_domain,
             item_description(m),
-            list(config.keys),
+            keys,
         )
         for m in meta_rows
     ]
     answers: list[str | None] = []
-    for start in range(0, len(prompts), config.chunk_size):
-        answers.extend(llm.complete(prompts[start : start + config.chunk_size]))
+    for sl in chunk_slices(len(prompts), config.chunk_size):
+        answers.extend(llm.complete(prompts[sl]))
     extractions = []
     for meta, answer in zip(meta_rows, answers, strict=True):
         parsed = parse_key_values(answer, meta["parent_asin"])
@@ -156,11 +155,9 @@ def profile_users(
         review_prompt(config.templates.aspect, config.dataset_domain, r.title, r.text)
         for r in reviews.itertuples(index=False)
     ]
+    ask = _complete_or_empty(llm)
     aspects = collect_aspects(
-        list(range(len(prompts))),
-        prompts,
-        lambda batch: [a or "" for a in llm.complete(batch)],
-        config.chunk_size,
+        list(range(len(prompts))), prompts, ask, config.chunk_size
     )
     joined = group_extractions(list(enumerate(reviews["user_id"].tolist())), aspects)
     users = list(joined)
@@ -171,15 +168,20 @@ def profile_users(
             )
             for u in users
         ],
-        lambda batch: [a or "" for a in llm.complete(batch)],
+        ask,
         config.chunk_size,
     )
-    rows = profile_rows(users, texts, lambda ts: _embed(embed, ts))
+    rows = profile_rows(
+        users,
+        texts,
+        lambda ts: embed.encode(ts, batch_size=24, max_length=2048)["dense_vecs"],
+    )
     return pd.DataFrame(rows)
 
 
-def _embed(encoder: TextEncoder, texts: list[str]) -> np.ndarray:
-    return encoder.encode(texts, batch_size=24, max_length=2048)["dense_vecs"]
+def _complete_or_empty(llm: ChatModel) -> Callable[[list[str]], list[str]]:
+    """Batch call where a failed (None) answer becomes an empty string."""
+    return lambda batch: [a or "" for a in llm.complete(batch)]
 
 
 def encode_items(
@@ -253,8 +255,7 @@ def run_profiler(
     item_by_asin = items.set_index("parent_asin", drop=False)
 
     vector_names = ["user_profile", *config.keys, *TEXT_META_FEATURES]
-    item_vector_names = [*config.keys, *TEXT_META_FEATURES]
-    item_numeric_names = list(NUMERIC_FEATURES)
+    item_vector_names = vector_names[1:]
 
     def tensors(frame: pd.DataFrame) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         cat, vec, target = [], [], []
@@ -318,14 +319,12 @@ def run_profiler(
         test_pairs["parent_asin"].tolist(),
         items,
         user_profiles,
-        list(CATEGORICAL_ORDER[:2]) + item_numeric_names,
+        list(CATEGORICAL_ORDER),
         vector_names,
         item_vector_names,
-        item_numeric_names,
+        list(NUMERIC_FEATURES),
     )
     return PipelineResult(
-        auc=test.auc,
-        logloss=test.logloss,
         test=test,
         selected=selected,
         categorical_dims=dims,

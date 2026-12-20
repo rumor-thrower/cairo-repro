@@ -11,7 +11,13 @@ import math
 import numpy as np
 import pandas as pd
 
-from cairo_repro.pipeline import PipelineConfig, Templates, run_profiler
+from cairo_repro.pipeline import (
+    NUMERIC_FEATURES,
+    TEXT_META_FEATURES,
+    PipelineConfig,
+    Templates,
+    run_profiler,
+)
 
 KEYS = ("color", "material")
 TEMPLATES = Templates(
@@ -64,13 +70,7 @@ def _config(**over):
         seed=7,
         batch_size=8,
         chunk_size=4,
-        embed_dim=16,
-        mlp_dims=(64, 16),
-        k=4,
         dropout=0.0,
-        pretrain_epochs=1,
-        search_epochs=1,
-        num_trials=3,
     )
     base.update(over)
     return PipelineConfig(**base)
@@ -117,13 +117,7 @@ def test_pipeline_runs_end_to_end_on_synthetic_data():
     assert [h["stage"] for h in result.history] == [0, 1]
     assert all(math.isfinite(h["loss"]) for h in result.history)
     assert len(result.categorical_dims) == 5
-    assert result.vector_names == [
-        "user_profile",
-        "color",
-        "material",
-        "main_category",
-        "store",
-    ]
+    assert result.vector_names == ["user_profile", *KEYS, *TEXT_META_FEATURES]
 
     masks = result.test.masks
     n_features = len(result.categorical_dims) + len(result.vector_names)
@@ -132,15 +126,7 @@ def test_pipeline_runs_end_to_end_on_synthetic_data():
     assert (masks > 0).sum(dim=1).eq(4).all()
     np.testing.assert_allclose(masks.sum(dim=1).numpy(), 1.0, rtol=1e-5)
 
-    item_features = {
-        "average_rating",
-        "rating_number",
-        "price",
-        "color",
-        "material",
-        "main_category",
-        "store",
-    }
+    item_features = {*NUMERIC_FEATURES, *KEYS, *TEXT_META_FEATURES}
     for user, per_item in result.selected.items():
         assert user.startswith("U")
         for feats in per_item.values():
