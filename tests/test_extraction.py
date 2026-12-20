@@ -12,13 +12,8 @@ from cairo_repro.extraction import (
 
 
 @pytest.fixture(scope="module")
-def oracle(oracle_dir):
-    return json.loads((oracle_dir / "extraction.json").read_text())
-
-
-def _encode(texts):
-    # Same stand-in encoder as the oracle generator.
-    return [[float(len(t)), float(sum(map(ord, t)) % 97)] for t in texts]
+def oracle(load_oracle):
+    return load_oracle("extraction.json")
 
 
 def _norm(rows):
@@ -83,6 +78,6 @@ def test_numeric_meta_coercion():
     assert row["price"] == pytest.approx(2.5)
 
 
-def test_subjective_rows_match_official(oracle):
-    got = subjective_rows(oracle["subjective_profiles"], _encode)
+def test_subjective_rows_match_official(oracle, encode):
+    got = subjective_rows(oracle["subjective_profiles"], encode)
     assert _norm(got) == _norm(oracle["subjective_records"])

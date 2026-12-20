@@ -1,7 +1,6 @@
-import json
-
 import pytest
 
+from cairo_repro.aspects import restore_keys
 from cairo_repro.user_profile import (
     collect_profiles,
     group_extractions,
@@ -11,20 +10,21 @@ from cairo_repro.user_profile import (
 
 
 @pytest.fixture(scope="module")
-def oracle(oracle_dir):
-    return json.loads((oracle_dir / "user_profiles.json").read_text())
-
-
-def _aspects(oracle):
-    return {int(k): v for k, v in oracle["aspects"]}
+def oracle(load_oracle):
+    return load_oracle("user_profiles.json")
 
 
 def _grouped(oracle):
-    return group_extractions([tuple(r) for r in oracle["rows"]], _aspects(oracle))
+    aspects = restore_keys(dict(oracle["aspects"]))
+    return group_extractions([tuple(r) for r in oracle["rows"]], aspects)
 
 
-def _encode(texts):
-    return [[float(len(t)), float(sum(map(ord, t)) % 97)] for t in texts]
+def _prompts(oracle):
+    grouped = _grouped(oracle)
+    return [
+        user_profile_prompt(oracle["template"], oracle["dataset_domain"], grouped[u])
+        for u in grouped
+    ]
 
 
 def test_grouping_is_file_order_within_sorted_users(oracle):
@@ -37,28 +37,18 @@ def test_grouping_is_file_order_within_sorted_users(oracle):
 
 
 def test_prompts_match_official_oracle(oracle):
-    grouped = _grouped(oracle)
-    prompts = [
-        user_profile_prompt(oracle["template"], oracle["dataset_domain"], grouped[u])
-        for u in grouped
-    ]
-    assert prompts == [p for call in oracle["prompts_by_call"] for p in call]
+    assert _prompts(oracle) == [p for call in oracle["prompts_by_call"] for p in call]
 
 
-def test_collect_and_rows_match_official(oracle):
-    grouped = _grouped(oracle)
-    prompts = [
-        user_profile_prompt(oracle["template"], oracle["dataset_domain"], grouped[u])
-        for u in grouped
-    ]
+def test_collect_and_rows_match_official(oracle, encode):
     # Replay the official answers in order (one per prompt).
     replies = iter(r["user_profile"] for r in oracle["records"])
     texts = collect_profiles(
-        prompts,
+        _prompts(oracle),
         lambda chunk: [next(replies) for _ in chunk],
         oracle["chunk_size"],
     )
-    rows = profile_rows(list(grouped), texts, _encode)
+    rows = profile_rows(list(_grouped(oracle)), texts, encode)
     assert rows == oracle["records"]
 
 

@@ -1,5 +1,3 @@
-import json
-
 import pytest
 
 from cairo_repro.subjective import rank_traits
@@ -12,13 +10,16 @@ TRAITS = [
 USER = [1.0, 0.5, 0.0]
 
 
-def test_dot_order_matches_official_oracle(oracle_dir):
-    expected = json.loads((oracle_dir / "rank_subjectives.json").read_text())
+@pytest.fixture(scope="module")
+def expected(load_oracle):
+    return load_oracle("rank_subjectives.json")
+
+
+def test_dot_order_matches_official_oracle(expected):
     assert rank_traits(USER, TRAITS, "dot") == expected["dot"]
 
 
-def test_cosine_order_matches_official_oracle(oracle_dir):
-    expected = json.loads((oracle_dir / "rank_subjectives.json").read_text())
+def test_cosine_order_matches_official_oracle(expected):
     assert rank_traits(USER, TRAITS, "cosine") == expected["cosine"]
 
 

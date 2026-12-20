@@ -1,12 +1,14 @@
-import json
-
 import pytest
 
 from cairo_repro.metrics import compute_metrics, ndcg_at_k, recall_at_k
 
 
-def test_ndcg_and_recall_match_definition_for_each_rank(oracle_dir):
-    oracle = json.loads((oracle_dir / "metrics.json").read_text())
+@pytest.fixture(scope="module")
+def oracle(load_oracle):
+    return load_oracle("metrics.json")
+
+
+def test_ndcg_and_recall_match_definition_for_each_rank(oracle):
     for entry in oracle["per_rank"]:
         for k in oracle["ks"]:
             assert ndcg_at_k(entry["rank"], k) == pytest.approx(entry["ndcg"][str(k)])
@@ -15,8 +17,7 @@ def test_ndcg_and_recall_match_definition_for_each_rank(oracle_dir):
             )
 
 
-def test_averages_match_official_oracle(oracle_dir):
-    oracle = json.loads((oracle_dir / "metrics.json").read_text())
+def test_averages_match_official_oracle(oracle):
     got = compute_metrics(oracle["ranks"], ks=tuple(oracle["ks"]))
     assert set(got) == set(oracle["averages"])
     for name, value in oracle["averages"].items():
