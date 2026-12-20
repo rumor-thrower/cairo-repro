@@ -5,7 +5,6 @@ numbers. The official Video Games sample cannot be used here: only 3 of its 97
 review ASINs appear in its metadata file, so most interactions would be dropped.
 """
 
-import json
 import math
 
 import numpy as np
@@ -18,6 +17,7 @@ from cairo_repro.pipeline import (
     Templates,
     run_profiler,
 )
+from cairo_repro.stubs import HashEncoder, StubLLM
 
 KEYS = ("color", "material")
 TEMPLATES = Templates(
@@ -25,40 +25,6 @@ TEMPLATES = Templates(
     aspect="ASPECT {dataset_domain} {review}",
     user_profile="PROFILE {dataset_domain} {review_extractions}",
 )
-
-
-class StubLLM:
-    """Answers by which template the prompt came from."""
-
-    def complete(self, prompts):
-        out = []
-        for p in prompts:
-            if "EXTRACT" in p:
-                values = [
-                    {
-                        "feature_name": k,
-                        "feature_value": f"{k}-{len(p) % 3}",
-                        "feature_value_reason": "stub",
-                    }
-                    for k in KEYS
-                ]
-                out.append(json.dumps({"extracted_values": values}))
-            elif "ASPECT" in p:
-                out.append("aspect: ok")
-            else:
-                out.append("profile: stub")
-        return out
-
-
-class HashEncoder:
-    """Deterministic 8-dim embedding of each text."""
-
-    def encode(self, texts, **kwargs):
-        vecs = [
-            [((sum(map(ord, t)) * (j + 1)) % 101) / 101.0 for j in range(8)]
-            for t in texts
-        ]
-        return {"dense_vecs": np.array(vecs, dtype=np.float32)}
 
 
 def _config(**over):
