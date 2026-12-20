@@ -242,6 +242,13 @@ def test_generator_reproduces_committed_evaluation(generator, tmp_path):
 
 
 @needs_official
+def test_generator_reproduces_committed_ablation(generator, tmp_path):
+    generator.write_ablation(tmp_path, Path(CAIRO_OFFICIAL))
+    fresh = json.loads((tmp_path / "ablation.json").read_text())
+    assert fresh == _load_json("ablation.json")
+
+
+@needs_official
 def test_generator_main_writes_meta_with_matching_file_list(
     generator, tmp_path, monkeypatch
 ):

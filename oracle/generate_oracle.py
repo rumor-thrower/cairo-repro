@@ -947,6 +947,177 @@ def write_evaluation(out: Path, official: Path) -> None:
     (out / "evaluation.json").write_text(json.dumps(result, indent=2))
 
 
+def write_ablation(out: Path, official: Path) -> None:
+    """Rerank prompts under the official ablations, with Python's global RNG seeded.
+
+    `build_rerank_info` draws from the global `random` module in two phases: first
+    one `random.choice` per item for subjective `random`, over history plus
+    candidates (unique, in order); then `random.sample` for objective `random`, once
+    per described item (history, then candidates). The package replays the same
+    phases with a seeded `random.Random`.
+    """
+    import random as pyrandom
+
+    from reranking.prompt_builder import build_rerank_prompt
+
+    template = (official / "prompts" / "rerank.txt").read_text(encoding="utf-8")
+    template = template.replace("{dataset_domain}", "Video Games")
+    sample = {
+        "user_id": "U1",
+        "history": ["A1", "A2", "A3"],
+        "candidates": ["C1", "C2", "C3"],
+    }
+    objective_rows = [
+        {"parent_asin": "A1", "Brand": "Acme", "Color": "red", "Material": "clay"},
+        {"parent_asin": "A2", "Brand": "Bolt", "Color": "blue", "Material": None},
+        {"parent_asin": "A3", "Brand": "Acme", "Color": "green", "Material": "wood"},
+        {"parent_asin": "C1", "Brand": "Zed", "Color": "black", "Material": "steel"},
+        {"parent_asin": "C2", "Brand": "Zed", "Color": "white", "Material": None},
+        {"parent_asin": "C3", "Brand": "Bolt", "Color": None, "Material": "glass"},
+    ]
+    objective = pd.DataFrame(objective_rows)
+    meta_rows = [
+        {
+            "parent_asin": a,
+            "title": t,
+            "price": p,
+            "average_rating": r,
+            "rating_number": n,
+        }
+        for a, t, p, r, n in [
+            ("A1", "Alpha", 10.5, 4.0, 120),
+            ("A2", "Beta", 20.0, 3.5, 7),
+            ("A3", "Gamma", 5.25, 4.5, 99),
+            ("C1", "Cee One", 9.0, 4.0, 10),
+            ("C2", "Cee Two", 8.0, 3.0, 11),
+            ("C3", "Cee Three", 7.0, 2.5, 12),
+        ]
+    ]
+    meta = pd.DataFrame(meta_rows)
+    subjective_rows = [
+        {
+            "parent_asin": "A1",
+            "ID": "s1",
+            "name": "fun",
+            "description": "playful",
+            "embedding": [1.0, 0.0],
+            "related_feature": ["Color", "price"],
+        },
+        {
+            "parent_asin": "A1",
+            "ID": "s2",
+            "name": "calm",
+            "description": "quiet",
+            "embedding": [0.0, 1.0],
+            "related_feature": ["Material"],
+        },
+        {
+            "parent_asin": "A3",
+            "ID": "s4",
+            "name": "warm",
+            "description": "cosy",
+            "embedding": [0.5, 0.5],
+            "related_feature": [],
+        },
+        {
+            "parent_asin": "C1",
+            "ID": "s3",
+            "name": "bold",
+            "description": "loud",
+            "embedding": [0.6, 0.6],
+            "related_feature": ["Brand"],
+        },
+        {
+            "parent_asin": "C1",
+            "ID": "s5",
+            "name": "fast",
+            "description": "quick",
+            "embedding": [0.1, 0.9],
+            "related_feature": [],
+        },
+    ]
+    subjective = pd.DataFrame(subjective_rows)
+    users = pd.DataFrame([{"user_id": "U1", "embedding": [0.9, 0.2]}])
+    masks = {
+        "U1": {
+            "A1": ["Brand"],
+            "A2": ["Brand", "Color", "price"],
+            "C1": ["Color"],
+            "C2": [],
+            "C3": ["Color", "Brand"],
+        }
+    }
+    raw_meta = {"A1": "raw text for A1", "C3": "raw text for C3"}
+    configs = [
+        {
+            "name": "selection_objforsub",
+            "objective": "selection",
+            "subjective": "selection",
+            "obj_for_sub": True,
+            "seed": 0,
+        },
+        {
+            "name": "random_random",
+            "objective": "random",
+            "subjective": "random",
+            "obj_for_sub": False,
+            "seed": 7,
+        },
+        {
+            "name": "all_all",
+            "objective": "all",
+            "subjective": "all",
+            "obj_for_sub": False,
+            "seed": 0,
+        },
+        {
+            "name": "raw_selection",
+            "objective": "raw",
+            "subjective": "selection",
+            "obj_for_sub": False,
+            "seed": 0,
+        },
+        {
+            "name": "random_selection",
+            "objective": "random",
+            "subjective": "selection",
+            "obj_for_sub": False,
+            "seed": 3,
+        },
+    ]
+    results = []
+    for cfg in configs:
+        pyrandom.seed(cfg["seed"])
+        prompt, titles = build_rerank_prompt(
+            sample,
+            subjective,
+            objective,
+            users,
+            masks,
+            template,
+            meta,
+            user_profile_text="Likes playful games",
+            obj_for_sub=cfg["obj_for_sub"],
+            objective_ablation=cfg["objective"],
+            subjective_ablation=cfg["subjective"],
+            raw_meta_lookup=raw_meta,
+        )
+        results.append({**cfg, "prompt": prompt, "titles": titles})
+    oracle = {
+        "template": template,
+        "user_profile_text": "Likes playful games",
+        "sample": sample,
+        "objective_rows": objective_rows,
+        "meta_rows": meta_rows,
+        "subjective_rows": subjective_rows,
+        "users": {"U1": [0.9, 0.2]},
+        "masks": masks,
+        "raw_meta": raw_meta,
+        "configs": results,
+    }
+    (out / "ablation.json").write_text(json.dumps(oracle, indent=2, ensure_ascii=False))
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--official", type=Path, required=True)
@@ -968,6 +1139,7 @@ def main() -> None:
     write_adafs_categorical(args.out, args.official)
     write_train_step_categorical(args.out, args.official)
     write_evaluation(args.out, args.official)
+    write_ablation(args.out, args.official)
 
     meta = {
         "python": platform.python_version(),
