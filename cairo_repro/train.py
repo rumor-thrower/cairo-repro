@@ -22,7 +22,7 @@ Batch = tuple[dict[str, torch.Tensor], torch.Tensor]
 
 
 def forward_batch(
-    model: nn.Module, batch: Batch
+    model: nn.Module, batch: Batch, stage: int = -1
 ) -> tuple[torch.Tensor, torch.Tensor | None]:
     """Run the model on one batch. An empty field tensor is passed as absent (None)."""
     fields, _ = batch
@@ -30,13 +30,17 @@ def forward_batch(
     return model(
         cat_field=cat if cat.numel() > 0 else None,
         vec_field=vec if vec.numel() > 0 else None,
+        stage=stage,
     )
 
 
 class EarlyStopper:
-    """Stop after `num_trials` epochs without a better accuracy (as official)."""
+    """Stop after `num_trials` epochs without a better accuracy (as official).
 
-    def __init__(self, num_trials: int, save: Callable[[], None]):
+    `save`, if given, is called on each new best accuracy.
+    """
+
+    def __init__(self, num_trials: int, save: Callable[[], None] | None = None):
         self.num_trials = num_trials
         self.trial_counter = 0
         self.best_accuracy = 0.0
@@ -46,7 +50,8 @@ class EarlyStopper:
         if accuracy > self.best_accuracy:
             self.best_accuracy = accuracy
             self.trial_counter = 0
-            self.save()
+            if self.save is not None:
+                self.save()
             return True
         if self.trial_counter + 1 < self.num_trials:
             self.trial_counter += 1
@@ -86,17 +91,18 @@ class Trainer:
         )
         self.criterion = nn.BCELoss()
 
-    def _forward(self, batch: Batch) -> tuple[torch.Tensor, torch.Tensor]:
+    def _forward(self, batch: Batch, stage: int) -> tuple[torch.Tensor, torch.Tensor]:
         _, target = batch
-        y_hat, _ = forward_batch(self.model, batch)
+        y_hat, _ = forward_batch(self.model, batch, stage)
         return self.criterion(y_hat, target.float()), y_hat
 
     def run_epoch(
         self,
         train_batches: Sequence[Batch],
         valid_batches: Sequence[Batch],
+        stage: int,
     ) -> float:
-        """One epoch. Returns the mean training loss. Stage is read from the model."""
+        """One epoch at `stage` (0 pretrain, 1 search). Returns mean training loss."""
         if not valid_batches:
             raise ValueError("valid_batches must not be empty")
         model = self.model
@@ -104,19 +110,19 @@ class Trainer:
         valid_cycle = itertools.cycle(valid_batches)
         total = 0.0
         for i, batch in enumerate(train_batches):
-            loss, _ = self._forward(batch)
+            loss, _ = self._forward(batch, stage)
             model.zero_grad()
             loss.backward()
             total += loss.item()
 
             if not self.controller:
                 self.opt_all.step()
-            elif model.stage == 0:
+            elif stage == 0:
                 self.opt_model.step()
-            elif model.stage == 1:
+            elif stage == 1:
                 self.opt_model.step()
                 if (i + 1) % self.darts_frequency == 0:
-                    loss_val, _ = self._forward(next(valid_cycle))
+                    loss_val, _ = self._forward(next(valid_cycle), stage)
                     model.zero_grad()
                     loss_val.backward()
                     self.opt_darts.step()

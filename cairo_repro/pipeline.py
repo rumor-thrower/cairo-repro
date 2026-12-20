@@ -13,8 +13,8 @@ discovery and clustering need BGE-M3 and LLM calls) and the subjective traits.
 The LLM and the embedder are injected, so nothing here calls a network.
 
 Deviations from the official code, all recorded in the design doc:
-  * The final test uses the last-epoch model, as the official code does. The
-    best-AUC state is saved by the early stopper but never restored.
+  * The final test uses the last-epoch model, as the official code does. No
+    best-AUC state is kept (the early stopper runs without a `save` hook).
   * Negatives come from a sorted pool and `random.Random(seed)`, not a set.
   * Interactions of items without metadata are dropped (with a warning);
     the official left join would keep them with NaN features.
@@ -52,7 +52,7 @@ from cairo_repro.text_features import (
     encode_text_feature_list,
     null_text_embedding,
 )
-from cairo_repro.train import EarlyStopper, Trainer, make_batches
+from cairo_repro.train import Batch, EarlyStopper, Trainer, make_batches
 from cairo_repro.user_profile import (
     collect_profiles,
     group_extractions,
@@ -231,6 +231,30 @@ def build_splits(
     return splits, users, asins
 
 
+def fit_schedule(
+    trainer: Trainer,
+    train: list[Batch],
+    valid: list[Batch],
+    schedule: Sequence[tuple[int, int]],
+    num_trials: int,
+) -> list[dict[str, float]]:
+    """Run `(stage, max_epochs)` pairs in order and return one record per epoch.
+
+    Each stage gets a fresh early stopper, fed with the validation AUC at that
+    stage. A stage ends early once the AUC stops improving for `num_trials` epochs.
+    """
+    history: list[dict[str, float]] = []
+    for stage, max_epochs in schedule:
+        stopper = EarlyStopper(num_trials)
+        for _ in range(max_epochs):
+            loss = trainer.run_epoch(train, valid, stage)
+            valid_auc = evaluate(trainer.model, valid, stage).auc
+            history.append({"stage": stage, "loss": loss, "valid_auc": valid_auc})
+            if not stopper.is_continuable(valid_auc):
+                break
+    return history
+
+
 def run_profiler(
     interactions: pd.DataFrame,
     item_meta: Sequence[dict[str, Any]],
@@ -300,19 +324,12 @@ def run_profiler(
         categorical_field_dims=dims,
     )
     trainer = Trainer(model, lr=config.lr, controller=True)
-    history: list[dict[str, float]] = []
+    schedule = ((0, config.pretrain_epochs), (1, config.search_epochs))
+    history = fit_schedule(
+        trainer, batches["train"], batches["valid"], schedule, config.num_trials
+    )
 
-    for stage, epochs in ((0, config.pretrain_epochs), (1, config.search_epochs)):
-        model.stage = stage
-        stopper = EarlyStopper(config.num_trials, save=lambda: None)
-        for _ in range(epochs):
-            loss = trainer.run_epoch(batches["train"], batches["valid"])
-            valid_auc = evaluate(model, batches["valid"]).auc
-            history.append({"stage": stage, "loss": loss, "valid_auc": valid_auc})
-            if not stopper.is_continuable(valid_auc):
-                break
-
-    test = evaluate(model, batches["test"])
+    test = evaluate(model, batches["test"], stage=1)
     test_pairs = splits["test"]
     selected = select_objectives(
         model,

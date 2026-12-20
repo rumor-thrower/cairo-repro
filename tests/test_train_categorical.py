@@ -67,11 +67,9 @@ def test_two_epochs_with_categorical_match_official(oracle, batches):
         controller=True,
         darts_frequency=2,
     )
-    model.stage = 0
-    trainer.run_epoch(train_b, valid_b)
+    trainer.run_epoch(train_b, valid_b, 0)
     _assert_close(model, oracle, "pre", atol=1e-6)
-    model.stage = 1
-    trainer.run_epoch(train_b, valid_b)
+    trainer.run_epoch(train_b, valid_b, 1)
     _assert_close(model, oracle, "search", atol=1e-6)
 
 
@@ -79,8 +77,7 @@ def test_embedding_moves_in_pretrain(oracle, batches):
     train_b, valid_b = batches
     model = _model(oracle)
     trainer = Trainer(model, darts_frequency=2)
-    model.stage = 0
-    trainer.run_epoch(train_b, valid_b)
+    trainer.run_epoch(train_b, valid_b, 0)
     assert not torch.equal(
         model.emb.embedding.weight,
         torch.from_numpy(oracle["init/emb.embedding.weight"]),

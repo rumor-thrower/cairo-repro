@@ -54,10 +54,10 @@ class EvalResult:
     masks: torch.Tensor | None
 
 
-def evaluate(model: nn.Module, batches: Iterable[Batch]) -> EvalResult:
+def evaluate(model: nn.Module, batches: Iterable[Batch], stage: int = -1) -> EvalResult:
     """Run the model in eval mode and score every example (official `test`).
 
-    Masks are collected only when the model returns them (search stage with the
+    Masks are collected only when the model returns them (`stage=1` with the
     controller on) and stacked into one tensor in batch order.
     """
     model.eval()
@@ -66,7 +66,7 @@ def evaluate(model: nn.Module, batches: Iterable[Batch]) -> EvalResult:
     masks: list[torch.Tensor] = []
     with torch.no_grad():
         for fields, target in batches:
-            y_hat, mask = forward_batch(model, (fields, target))
+            y_hat, mask = forward_batch(model, (fields, target), stage)
             targets.append(target.cpu())
             predicts.append(y_hat.cpu())
             if mask is not None:

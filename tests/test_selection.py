@@ -54,8 +54,6 @@ def test_select_objectives_matches_official(sel, oracle_dir):
     )
     state = np.load(oracle_dir / "selection.npz")
     model.load_state_dict({k: torch.from_numpy(state[k]) for k in state.files})
-    model.stage = 1
-
     table = pd.DataFrame(sel["encoded_rows"])
     profiles = pd.DataFrame(
         [{"user_id": u, "embedding": e} for u, e in sel["user_profiles"].items()]

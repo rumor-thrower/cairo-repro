@@ -88,9 +88,10 @@ def select_objectives(
             _, mask = model(
                 cat_field=cat_all[start:stop].to(device),
                 vec_field=vec_all[start:stop].to(device),
+                stage=1,
             )
             if mask is None:
-                raise ValueError("model gave no mask: set stage = 1 with controller on")
+                raise ValueError("model gave no mask: the controller is off")
             masks.append(mask.cpu())
     all_masks = torch.cat(masks, dim=0)
 

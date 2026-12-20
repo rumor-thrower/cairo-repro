@@ -52,14 +52,13 @@ def test_full_evaluation_matches_official_test(oracle, oracle_dir):
         if k.startswith("state/")
     }
     model.load_state_dict(state, strict=True)
-    model.stage = 1
     batches = make_batches(
         torch.from_numpy(data["vec"]),
         torch.from_numpy(data["y"]),
         oracle["official_test"]["batch_size"],
         cat=torch.from_numpy(data["cat"]),
     )
-    result = evaluate(model, batches)
+    result = evaluate(model, batches, stage=1)
     assert result.auc == pytest.approx(oracle["official_test"]["auc"], abs=1e-9)
     assert result.logloss == pytest.approx(oracle["official_test"]["logloss"], abs=1e-6)
     np.testing.assert_allclose(result.masks.numpy(), data["masks"], atol=1e-6)

@@ -47,12 +47,10 @@ def test_two_epochs_match_official_train(oracle):
         torch.from_numpy(oracle["xv"]), torch.from_numpy(oracle["yv"]), 4
     )
 
-    model.stage = 0
-    trainer.run_epoch(train_b, valid_b)
+    trainer.run_epoch(train_b, valid_b, 0)
     _assert_state_close(model, oracle, "pre", atol=1e-6)
 
-    model.stage = 1
-    trainer.run_epoch(train_b, valid_b)
+    trainer.run_epoch(train_b, valid_b, 1)
     _assert_state_close(model, oracle, "search", atol=1e-6)
 
 
@@ -66,8 +64,7 @@ def test_controller_is_frozen_in_pretrain(oracle):
         torch.from_numpy(oracle["xv"]), torch.from_numpy(oracle["yv"]), 4
     )
     before = state_snapshot(model)
-    model.stage = 0
-    trainer.run_epoch(train_b, valid_b)
+    trainer.run_epoch(train_b, valid_b, 0)
     after = state_snapshot(model)
     for name in before:
         if name.startswith("controller."):
@@ -78,7 +75,7 @@ def test_empty_validation_raises(oracle):
     model = _model(oracle)
     trainer = Trainer(model)
     with pytest.raises(ValueError):
-        trainer.run_epoch([], [])
+        trainer.run_epoch([], [], 0)
 
 
 def test_early_stopper_patience_and_saves():
