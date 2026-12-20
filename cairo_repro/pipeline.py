@@ -106,6 +106,15 @@ class PipelineResult:
     vector_names: list[str]
     history: list[dict[str, float]] = field(default_factory=list)
 
+    @property
+    def auc(self) -> float:
+        """Test AUC of the final (last-epoch) model."""
+        return self.test.auc
+
+    @property
+    def logloss(self) -> float:
+        return self.test.logloss
+
 
 def item_description(meta: dict[str, Any]) -> str:
     """Text shown to the LLM for one item.
