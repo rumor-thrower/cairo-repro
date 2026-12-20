@@ -5,6 +5,12 @@ Usage:
         --raw ~/data/amazon2023/raw --users 100 --seed 0 \
         --out ~/data/amazon2023/subset100
 
+LLM: `--llm stub` (default) runs offline. `--llm openai` calls the OpenAI API
+with the key from the `OPENAI_API_KEY` environment variable. Set it in your own
+terminal, for example `export OPENAI_API_KEY=...`. The key is never a
+command-line argument and is never printed. `--max-llm-calls` stops the run
+before it exceeds the cap.
+
 Users are drawn among those with at least `--min-interactions` reviews, with a
 fixed seed. Their reviews and the metadata of the items they touched are written
 to `--out`. The LLM and the embedder are the offline stubs, so the numbers show
@@ -15,7 +21,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import random
+import sys
 from collections import Counter
 from pathlib import Path
 
@@ -23,6 +31,44 @@ import pandas as pd
 
 from cairo_repro.pipeline import PipelineConfig, Templates, run_profiler
 from cairo_repro.stubs import HashEncoder, StubLLM
+
+
+class CappedChat:
+    """Wraps a chat model and stops the run once `cap` prompts were sent."""
+
+    def __init__(self, inner, cap: int):
+        self.inner = inner
+        self.cap = cap
+        self.sent = 0
+
+    def complete(self, prompts: list[str]) -> list[str | None]:
+        if self.sent + len(prompts) > self.cap:
+            raise RuntimeError(
+                f"LLM call cap reached: {self.sent} sent, {len(prompts)} more "
+                f"would exceed --max-llm-calls={self.cap}"
+            )
+        self.sent += len(prompts)
+        return self.inner.complete(prompts)
+
+
+def build_llm(args: argparse.Namespace):
+    if args.llm == "stub":
+        return StubLLM()
+    key = os.environ.get("OPENAI_API_KEY")
+    if not key:
+        sys.exit(
+            "OPENAI_API_KEY is not set. Run `export OPENAI_API_KEY=...` in this "
+            "terminal, then rerun."
+        )
+    try:
+        from openai import OpenAI
+    except ImportError:
+        sys.exit("The openai package is needed for --llm openai: pip install openai")
+    from cairo_repro.llm import OpenAIChat
+
+    chat = OpenAIChat(OpenAI(), model=args.openai_model)
+    return CappedChat(chat, args.max_llm_calls)
+
 
 TEMPLATES = Templates(
     extraction="EXTRACT {dataset_domain} {item_description} {features}",
@@ -46,7 +92,11 @@ def main() -> None:
     ap.add_argument("--min-interactions", type=int, default=3)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--out", type=Path, required=True)
+    ap.add_argument("--llm", choices=["stub", "openai"], default="stub")
+    ap.add_argument("--openai-model", default="gpt-4o-mini")
+    ap.add_argument("--max-llm-calls", type=int, default=1200)
     args = ap.parse_args()
+    llm = build_llm(args)  # checks the key before the slow file passes
 
     reviews_path = args.raw / "review_categories" / f"{args.category}.jsonl"
     meta_path = args.raw / "meta_categories" / f"meta_{args.category}.jsonl"
@@ -86,7 +136,7 @@ def main() -> None:
         search_epochs=2,
     )
     interactions = reviews[["user_id", "parent_asin", "timestamp"]]
-    result = run_profiler(interactions, meta, reviews, config, StubLLM(), HashEncoder())
+    result = run_profiler(interactions, meta, reviews, config, llm, HashEncoder())
 
     print(f"test AUC: {result.auc:.4f}  logloss: {result.logloss:.4f}")
     for h in result.history:
