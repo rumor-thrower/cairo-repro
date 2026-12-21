@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from cairo_repro.pipeline import PipelineResult
+from cairo_repro.pipeline import PipelineResult, RerankResult
 
 
 def _jsonl(path: Path, rows: list[dict]) -> None:
@@ -58,3 +58,16 @@ def write_artifacts(result: PipelineResult, reviews: pd.DataFrame, out: Path) ->
     )
     (folder / "history.json").write_text(json.dumps(result.history, indent=1))
     return folder
+
+
+def write_rerank_artifact(result: RerankResult, out: Path) -> Path:
+    """Write one row per user to `out/artifacts/rerank.jsonl` and return its path.
+
+    Each row has the candidate order shown to the model, the ranking it gave, the
+    ground-truth rank and the metrics for that user. Embeddings are not written.
+    """
+    folder = out / "artifacts"
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / "rerank.jsonl"
+    _jsonl(path, result.rows)
+    return path

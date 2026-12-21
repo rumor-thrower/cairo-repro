@@ -8,8 +8,12 @@ Stages, in order:
   5. model inputs, AdaFS training (pretrain, then search) and test (`train.py`)
   6. feature selection for the test pairs (`selection.py`)
 
+Reranking (`rerank.py`, `run_rerank`) is a separate call after the profiler, since
+it needs candidates and traits that the profiler does not produce.
+
 Not ported, so they come in as inputs: the objective key list (official key
-discovery and clustering need BGE-M3 and LLM calls) and the subjective traits.
+discovery and clustering need BGE-M3 and LLM calls), the subjective traits and
+the reranking candidates (BPR-MF candidate generation is not ported).
 The LLM and the embedder are injected, so nothing here calls a network.
 
 Deviations from the official code, all recorded in the design doc:
@@ -46,7 +50,17 @@ from cairo_repro.dataset import (
 from cairo_repro.evaluation import EvalResult, evaluate
 from cairo_repro.events import EventLog
 from cairo_repro.extraction import objective_table, parse_key_values, render_key_prompt
+from cairo_repro.metrics import compute_metrics
 from cairo_repro.model_inputs import entity_tables, gather_rows, row_positions
+from cairo_repro.rerank import (
+    PromptOptions,
+    RerankInputs,
+    RerankSample,
+    fill_rerank_template,
+    gt_rank,
+    parse_ranking,
+    rerank_parts,
+)
 from cairo_repro.selection import select_objectives
 from cairo_repro.text_features import (
     TextEncoder,
@@ -81,6 +95,9 @@ class Templates:
     extraction: str  # {dataset_domain} {item_description} {features}
     aspect: str  # {dataset_domain} {review}
     user_profile: str  # {dataset_domain} {review_extractions}
+    # {user_profile} {history} {candidates} {asin_list}; the domain is in the text.
+    # Optional, because only `run_rerank` uses it.
+    rerank: str | None = None
 
 
 @dataclass(frozen=True)
@@ -507,3 +524,108 @@ def run_profiler(
         objectives=objectives,
         profile_trace=profile_trace,
     )
+
+
+@dataclass
+class RerankResult:
+    """One row per user in `rows`, and the metrics over the users with a ranking."""
+
+    rows: list[dict[str, Any]]
+    metrics: dict[str, float]
+
+
+def run_rerank(
+    samples: Sequence[RerankSample],
+    gold: Mapping[str, str],
+    inputs: RerankInputs,
+    config: PipelineConfig,
+    llm: ChatModel,
+    *,
+    options: PromptOptions = PromptOptions(),
+    rng: random.Random | None = None,
+    profiles: Mapping[str, str] | None = None,
+    events: EventLog | None = None,
+) -> RerankResult:
+    """Rank each user's candidates with one LLM call per user, then score the ranks.
+
+    `gold` maps a user to the ASIN taken next, which must be one of that sample's
+    candidates. `profiles` maps a user to its profile text for `{user_profile}`;
+    a user without one gets "". The template is `config.templates.rerank`.
+
+    Deviations from the official code (paper 4.3): a user whose call failed
+    (`call_failed`) or whose answer gave no usable ranking (`unparseable`) is
+    recorded with no rank and left out of the metrics, where the official code
+    counts a missing answer as a miss. A ranking that leaves the ground truth out
+    gives it the last rank, as `gt_rank` does.
+    """
+    template = config.templates.rerank
+    if template is None:
+        raise ValueError("config.templates.rerank is not set")
+    template = template.replace("{dataset_domain}", config.dataset_domain)
+    for s in samples:
+        if gold.get(s.user_id) not in s.candidates:
+            raise ValueError(f"ground truth of user {s.user_id} is not a candidate")
+    profiles = profiles or {}
+
+    base = _base_segments(config, "rerank")
+    prompts: list[str] = []
+    metas: list[dict[str, Any]] = []
+    for s in samples:
+        parts = rerank_parts(s, inputs, options, rng)
+        profile = profiles.get(s.user_id, "")
+        prompts.append(fill_rerank_template(template, parts, profile))
+        shown = dict.fromkeys([*s.history, *s.candidates])
+        masks = inputs.masks.get(s.user_id, {})
+        metas.append(
+            {
+                "user_id": s.user_id,
+                "gt_asin": gold[s.user_id],
+                "candidates": list(s.candidates),
+                "segments": [
+                    *base,
+                    _segment("user_profile", f"profile of user {s.user_id}", profile),
+                    _segment("history", "sample.history", parts["history"]),
+                    _segment("candidates", "sample.candidates", parts["candidates"]),
+                    _segment(
+                        "selected_features",
+                        "inputs.masks",
+                        json.dumps({a: list(masks.get(a, [])) for a in shown}),
+                    ),
+                ],
+            }
+        )
+
+    answers: list[str | None] = []
+    for sl in chunk_slices(len(prompts), config.chunk_size):
+        answers.extend(llm.complete(prompts[sl], metas[sl]))
+
+    rows: list[dict[str, Any]] = []
+    ranks: list[int] = []
+    for s, answer in zip(samples, answers, strict=True):
+        gt = gold[s.user_id]
+        ranking = [] if answer is None else parse_ranking(answer, s.candidates)
+        if answer is None:
+            status = "call_failed"
+        elif not ranking:
+            status = "unparseable"
+        else:
+            status = "ok"
+        row: dict[str, Any] = {
+            "user_id": s.user_id,
+            "gt_asin": gt,
+            "shown_order": list(s.candidates),
+            "status": status,
+            "ranking": ranking,
+            "gt_listed": gt in ranking,
+            "gt_rank": None,
+            "metrics": None,
+        }
+        if status == "ok":
+            rank = gt_rank(ranking, gt, len(s.candidates))
+            ranks.append(rank)
+            row["gt_rank"] = rank
+            row["metrics"] = compute_metrics([rank])
+        elif events is not None:
+            events.record("rerank", status, user_id=s.user_id, gt_asin=gt)
+        rows.append(row)
+    return RerankResult(rows=rows, metrics=compute_metrics(ranks))
