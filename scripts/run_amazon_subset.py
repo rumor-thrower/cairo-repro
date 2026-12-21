@@ -27,7 +27,9 @@ import random
 import sys
 import time
 from collections import Counter
+from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 import pandas as pd
 
@@ -57,7 +59,11 @@ class CappedChat:
         self.inner = inner
         self.budget = budget
 
-    def complete(self, prompts: list[str], metas=None) -> list[str | None]:
+    def complete(
+        self,
+        prompts: list[str],
+        metas: Sequence[dict[str, Any] | None] | None = None,
+    ) -> list[str | None]:
         b = self.budget
         if b.sent + len(prompts) > b.cap:
             raise RuntimeError(
@@ -94,17 +100,22 @@ def build_llms(args: argparse.Namespace) -> dict[str, object]:
         call_log=log,
         run_id=args.run_id,
     )
+    # Stage names match the pipeline's `Templates` fields, so log lines and
+    # segment sources agree. The keys are the roles `main` looks up.
+    stages = {
+        "extraction": ("extraction", True),
+        "aspect": ("aspect", True),
+        "profile": ("user_profile", False),
+    }
     return {
         "budget": budget,
-        "extraction": CappedChat(
-            OpenAIChat(client, json_object=True, stage="extraction", **common), budget
-        ),
-        "aspect": CappedChat(
-            OpenAIChat(client, json_object=True, stage="aspect", **common), budget
-        ),
-        "profile": CappedChat(
-            OpenAIChat(client, json_object=False, stage="profile", **common), budget
-        ),
+        **{
+            role: CappedChat(
+                OpenAIChat(client, json_object=json_obj, stage=stage, **common),
+                budget,
+            )
+            for role, (stage, json_obj) in stages.items()
+        },
     }
 
 

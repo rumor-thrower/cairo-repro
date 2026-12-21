@@ -52,6 +52,8 @@ def collect_profiles(
     """
     if metas is None:
         metas = [{} for _ in prompts]
+    if len(metas) != len(prompts):
+        raise ValueError("metas and prompts must have the same length")
     texts: list[str] = []
     for sl in chunk_slices(len(prompts), chunk_size):
         texts.extend(ask(list(prompts[sl]), list(metas[sl])))

@@ -134,8 +134,8 @@ def item_description(meta: dict[str, Any]) -> str:
 def _segment(name: str, source: str, text: str | None) -> dict[str, Any]:
     """One part of a prompt: what it is, where it came from, and its text.
 
-    `text` is None for a part that is the same in every prompt (the template),
-    so the log stores it once per run instead of once per call.
+    `text` is None for a part whose text is not recorded in the log (the
+    template: `source` names the config field that holds it).
     """
     return {"name": name, "source": source, "text": text}
 
@@ -180,11 +180,12 @@ def extract_objectives(
         )
         for description in descriptions
     ]
+    base = _base_segments(config, "extraction")
     metas = [
         {
             "parent_asin": m["parent_asin"],
             "segments": [
-                *_base_segments(config, "extraction"),
+                *base,
                 _segment("item_description", f"metadata:{m['parent_asin']}", d),
                 _segment("features", "config.keys", features),
             ],
@@ -218,13 +219,14 @@ def profile_users(
         review_prompt(config.templates.aspect, config.dataset_domain, r.title, r.text)
         for r in reviews.itertuples(index=False)
     ]
+    aspect_base = _base_segments(config, "aspect")
     aspect_metas = [
         {
             "review_index": i,
             "user_id": r.user_id,
             "parent_asin": r.parent_asin,
             "segments": [
-                *_base_segments(config, "aspect"),
+                *aspect_base,
                 _segment(
                     "review",
                     f"reviews[{i}]",
@@ -243,6 +245,7 @@ def profile_users(
     )
     joined = group_extractions(list(enumerate(reviews["user_id"].tolist())), aspects)
     users = list(joined)
+    profile_base = _base_segments(config, "user_profile")
     texts = collect_profiles(
         [
             user_profile_prompt(
@@ -256,7 +259,7 @@ def profile_users(
             {
                 "user_id": u,
                 "segments": [
-                    *_base_segments(config, "user_profile"),
+                    *profile_base,
                     _segment(
                         "review_extractions",
                         f"aspect answers of user {u}",

@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Sequence
+from typing import Any
 
 import numpy as np
 
@@ -26,7 +28,11 @@ class StubLLM:
     def __init__(self, keys: tuple[str, ...] = KEYS):
         self.keys = keys
 
-    def complete(self, prompts: list[str], metas=None) -> list[str | None]:
+    def complete(
+        self,
+        prompts: list[str],
+        metas: Sequence[dict[str, Any] | None] | None = None,
+    ) -> list[str | None]:
         out: list[str | None] = []
         for p in prompts:
             if "EXTRACT" in p:

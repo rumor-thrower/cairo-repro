@@ -1,5 +1,6 @@
 """Check the chat adapter with a fake client. No network is used."""
 
+import json
 import threading
 import time
 from types import SimpleNamespace
@@ -135,8 +136,6 @@ def test_call_log_records_each_call_including_failures(tmp_path):
 
 
 def test_call_log_tags_each_line_with_stage_and_run(tmp_path):
-    import json
-
     client, _ = _client(["ok"])
     log = tmp_path / "calls.jsonl"
     OpenAIChat(client, call_log=log, stage="extraction", run_id="run-1").complete(
@@ -148,8 +147,6 @@ def test_call_log_tags_each_line_with_stage_and_run(tmp_path):
 
 
 def test_call_log_tags_are_null_when_not_given(tmp_path):
-    import json
-
     client, _ = _client(["ok"])
     log = tmp_path / "calls.jsonl"
     OpenAIChat(client, call_log=log).complete(["p1"])
@@ -158,8 +155,6 @@ def test_call_log_tags_are_null_when_not_given(tmp_path):
 
 
 def test_meta_is_logged_per_prompt_and_not_sent(tmp_path):
-    import json
-
     client, fake = _client(["a", "b"])
     log = tmp_path / "calls.jsonl"
     OpenAIChat(client, call_log=log).complete(

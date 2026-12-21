@@ -80,7 +80,7 @@ class OpenAIChat:
         if len(metas) != len(prompts):
             raise ValueError(f"{len(metas)} metas for {len(prompts)} prompts")
         if self.max_workers == 1 or len(prompts) <= 1:
-            out = [self._ask(p, m) for p, m in zip(prompts, metas, strict=True)]
+            out = [self._ask(p, m) for p, m in zip(prompts, metas)]
         else:
             with ThreadPoolExecutor(max_workers=self.max_workers) as pool:
                 out = list(pool.map(self._ask, prompts, metas))
@@ -89,7 +89,7 @@ class OpenAIChat:
             warnings.warn(f"{failed} of {len(prompts)} LLM calls failed")
         return out
 
-    def _ask(self, prompt: str, meta: dict[str, Any] | None = None) -> str | None:
+    def _ask(self, prompt: str, meta: dict[str, Any] | None) -> str | None:
         messages = []
         if self.system_message:
             messages.append({"role": "system", "content": self.system_message})

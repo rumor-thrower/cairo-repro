@@ -110,14 +110,16 @@ def test_pipeline_is_deterministic_for_a_fixed_seed():
 
 
 class Recorder:
-    """Passes prompts to a stub and remembers them."""
+    """Passes prompts to a stub and remembers them with their metas."""
 
     def __init__(self):
         self.inner = StubLLM()
         self.prompts = []
+        self.metas = []
 
     def complete(self, prompts, metas=None):
         self.prompts.extend(prompts)
+        self.metas.extend(metas or [])
         return self.inner.complete(prompts, metas)
 
 
@@ -143,20 +145,6 @@ def test_each_stage_uses_its_own_llm_and_features_are_objects():
     assert "'feature_description': 'material'" in ext.prompts[0]
 
 
-class MetaRecorder:
-    """Answers with a stub and keeps every prompt with its metas."""
-
-    def __init__(self):
-        self.inner = StubLLM()
-        self.prompts = []
-        self.metas = []
-
-    def complete(self, prompts, metas=None):
-        self.prompts.extend(prompts)
-        self.metas.extend(metas or [])
-        return self.inner.complete(prompts, metas)
-
-
 def _assert_segments_appear_in_prompts(prompts, metas):
     assert len(prompts) == len(metas) > 0
     for prompt, meta in zip(prompts, metas, strict=True):
@@ -167,7 +155,7 @@ def _assert_segments_appear_in_prompts(prompts, metas):
 
 def test_extraction_segments_are_the_inputs_of_each_prompt():
     _, meta, _ = _synthetic()
-    rec = MetaRecorder()
+    rec = Recorder()
     extract_objectives(meta, _config(), rec)
     _assert_segments_appear_in_prompts(rec.prompts, rec.metas)
     names = [s["name"] for s in rec.metas[0]["segments"]]
@@ -178,7 +166,7 @@ def test_extraction_segments_are_the_inputs_of_each_prompt():
 
 def test_aspect_and_profile_segments_point_at_review_and_user():
     _, _, reviews = _synthetic()
-    rec = MetaRecorder()
+    rec = Recorder()
     profile_users(reviews, _config(), rec, HashEncoder())
     _assert_segments_appear_in_prompts(rec.prompts, rec.metas)
     aspect = rec.metas[0]["segments"]
