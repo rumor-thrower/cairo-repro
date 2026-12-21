@@ -24,6 +24,30 @@ from cairo_repro.model_inputs import (
 )
 
 
+def _search_masks(
+    model: AdaFSHard,
+    cat_all: torch.Tensor,
+    vec_all: torch.Tensor,
+    batch_size: int,
+    device: torch.device,
+) -> torch.Tensor:
+    """Run the AdaFS search stage in batches and return the masks on CPU."""
+    masks: list[torch.Tensor] = []
+    model.eval()
+    with torch.no_grad():
+        for start in range(0, len(cat_all), batch_size):
+            stop = start + batch_size
+            _, mask = model(
+                cat_field=cat_all[start:stop].to(device),
+                vec_field=vec_all[start:stop].to(device),
+                stage=SEARCH,
+            )
+            if mask is None:
+                raise ValueError("model gave no mask: the controller is off")
+            masks.append(mask.cpu())
+    return torch.cat(masks, dim=0)
+
+
 def _ranked_item_features(
     mask_row: torch.Tensor,
     feature_names: Sequence[str],
@@ -95,20 +119,7 @@ def select_objectives(
     cat_np, vec_np = gather_rows(tables, user_pos[keep], item_pos[keep], id_cols)
     cat_all = torch.from_numpy(cat_np)
     vec_all = torch.from_numpy(vec_np)
-    masks: list[torch.Tensor] = []
-    model.eval()
-    with torch.no_grad():
-        for start in range(0, len(kept), batch_size):
-            stop = start + batch_size
-            _, mask = model(
-                cat_field=cat_all[start:stop].to(device),
-                vec_field=vec_all[start:stop].to(device),
-                stage=SEARCH,
-            )
-            if mask is None:
-                raise ValueError("model gave no mask: the controller is off")
-            masks.append(mask.cpu())
-    all_masks = torch.cat(masks, dim=0)
+    all_masks = _search_masks(model, cat_all, vec_all, batch_size, device)
 
     feature_names = list(categorical_order) + list(vector_order)
     item_names = set(item_vector_names) | set(item_categorical_names)
