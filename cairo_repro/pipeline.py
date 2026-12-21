@@ -706,6 +706,33 @@ def _rerank_row(
     return row, rank
 
 
+def _rerank_meta(
+    config: PipelineConfig,
+    s: RerankSample,
+    gt_asin: str,
+    prompt: str,
+    spans: Mapping[str, Span],
+) -> dict[str, Any]:
+    """Meta of one rerank call: its ids, its candidates and its prompt's segments."""
+    return {
+        "user_id": s.user_id,
+        "gt_asin": gt_asin,
+        "candidates": list(s.candidates),
+        "segments": [
+            *_base_segments(config, "rerank", prompt, spans),
+            *_recorded(
+                prompt,
+                spans,
+                [
+                    ("user_profile", f"profile of user {s.user_id}"),
+                    ("history", "sample.history"),
+                    ("candidates", "sample.candidates"),
+                ],
+            ),
+        ],
+    }
+
+
 def run_rerank(
     samples: Sequence[RerankSample],
     gold: Mapping[str, str],
@@ -748,25 +775,7 @@ def run_rerank(
             template, {**parts, **domain}, profile
         )
         prompts.append(prompt)
-        metas.append(
-            {
-                "user_id": s.user_id,
-                "gt_asin": gold[s.user_id],
-                "candidates": list(s.candidates),
-                "segments": [
-                    *_base_segments(config, "rerank", prompt, spans),
-                    *_recorded(
-                        prompt,
-                        spans,
-                        [
-                            ("user_profile", f"profile of user {s.user_id}"),
-                            ("history", "sample.history"),
-                            ("candidates", "sample.candidates"),
-                        ],
-                    ),
-                ],
-            }
-        )
+        metas.append(_rerank_meta(config, s, gold[s.user_id], prompt, spans))
 
     answers: list[str | None] = []
     for sl in chunk_slices(len(prompts), config.chunk_size):
