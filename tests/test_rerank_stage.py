@@ -198,13 +198,11 @@ def test_prompt_and_segments_are_logged():
         "user_profile",
         "history",
         "candidates",
-        "selected_features",
     ]
     assert segments["template"]["text"] is None
     assert segments["template"]["source"] == "config.templates.rerank"
     assert segments["history"]["text"].startswith('"H1": {')
     assert '"C1": {' in segments["candidates"]["text"]
-    assert json.loads(segments["selected_features"]["text"])["C1"] == ["color"]
 
 
 def test_template_must_be_set():
