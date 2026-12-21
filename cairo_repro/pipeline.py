@@ -226,6 +226,23 @@ def _base_segments(
     ]
 
 
+def _stage_segments(
+    config: PipelineConfig,
+    stage: str,
+    prompt: str,
+    spans: Mapping[str, Span],
+    items: Sequence[tuple[str, str]],
+) -> list[dict[str, Any]]:
+    """Every segment of a stage's call: `_base_segments` then the `items` recorded.
+
+    `items` are the `(name, source)` pairs specific to the call, as in `_recorded`.
+    """
+    return [
+        *_base_segments(config, stage, prompt, spans),
+        *_recorded(prompt, spans, items),
+    ]
+
+
 def _ids(meta: dict[str, Any] | None) -> dict[str, Any]:
     """The id fields of a call's meta, without its segments (for event rows)."""
     return {} if meta is None else {k: v for k, v in meta.items() if k != "segments"}
@@ -265,17 +282,16 @@ def extract_objectives(
     metas = [
         {
             "parent_asin": m["parent_asin"],
-            "segments": [
-                *_base_segments(config, "extraction", prompt, spans),
-                *_recorded(
-                    prompt,
-                    spans,
-                    [
-                        ("item_description", f"metadata:{m['parent_asin']}"),
-                        ("features", "config.keys"),
-                    ],
-                ),
-            ],
+            "segments": _stage_segments(
+                config,
+                "extraction",
+                prompt,
+                spans,
+                [
+                    ("item_description", f"metadata:{m['parent_asin']}"),
+                    ("features", "config.keys"),
+                ],
+            ),
         }
         for m, (prompt, spans) in zip(meta_rows, rendered, strict=True)
     ]
@@ -308,10 +324,9 @@ def _aspect_meta(
         "review_index": review_index,
         "user_id": review.user_id,
         "parent_asin": review.parent_asin,
-        "segments": [
-            *_base_segments(config, "aspect", prompt, spans),
-            *_recorded(prompt, spans, [("review", f"reviews[{review_index}]")]),
-        ],
+        "segments": _stage_segments(
+            config, "aspect", prompt, spans, [("review", f"reviews[{review_index}]")]
+        ),
     }
 
 
@@ -377,14 +392,13 @@ def profile_users(
         metas=[
             {
                 "user_id": u,
-                "segments": [
-                    *_base_segments(config, "user_profile", prompt, spans),
-                    *_recorded(
-                        prompt,
-                        spans,
-                        [("review_extractions", f"aspect answers of user {u}")],
-                    ),
-                ],
+                "segments": _stage_segments(
+                    config,
+                    "user_profile",
+                    prompt,
+                    spans,
+                    [("review_extractions", f"aspect answers of user {u}")],
+                ),
             }
             for u, (prompt, spans) in zip(users, profile_rendered, strict=True)
         ],
@@ -774,18 +788,17 @@ def _rerank_meta(
         "user_id": s.user_id,
         "gt_asin": gt_asin,
         "candidates": list(s.candidates),
-        "segments": [
-            *_base_segments(config, "rerank", prompt, spans),
-            *_recorded(
-                prompt,
-                spans,
-                [
-                    ("user_profile", f"profile of user {s.user_id}"),
-                    ("history", "sample.history"),
-                    ("candidates", "sample.candidates"),
-                ],
-            ),
-        ],
+        "segments": _stage_segments(
+            config,
+            "rerank",
+            prompt,
+            spans,
+            [
+                ("user_profile", f"profile of user {s.user_id}"),
+                ("history", "sample.history"),
+                ("candidates", "sample.candidates"),
+            ],
+        ),
     }
 
 
