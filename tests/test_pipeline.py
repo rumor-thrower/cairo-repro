@@ -105,3 +105,37 @@ def test_pipeline_is_deterministic_for_a_fixed_seed():
     b = run_profiler(interactions, meta, reviews, _config(), StubLLM(), HashEncoder())
     assert a.history == b.history
     assert a.selected == b.selected
+
+
+class Recorder:
+    """Passes prompts to a stub and remembers them."""
+
+    def __init__(self):
+        self.inner = StubLLM()
+        self.prompts = []
+
+    def complete(self, prompts):
+        self.prompts.extend(prompts)
+        return self.inner.complete(prompts)
+
+
+def test_each_stage_uses_its_own_llm_and_features_are_objects():
+    interactions, meta, reviews = _synthetic()
+    ext, asp, prof = Recorder(), Recorder(), Recorder()
+    config = _config(key_descriptions={"color": "the main color"})
+    run_profiler(
+        interactions,
+        meta,
+        reviews,
+        config,
+        StubLLM(),
+        HashEncoder(),
+        extraction_llm=ext,
+        aspect_llm=asp,
+        profile_llm=prof,
+    )
+    assert ext.prompts and all(p.startswith("EXTRACT") for p in ext.prompts)
+    assert asp.prompts and all(p.startswith("ASPECT") for p in asp.prompts)
+    assert prof.prompts and all(p.startswith("PROFILE") for p in prof.prompts)
+    assert "'feature_description': 'the main color'" in ext.prompts[0]
+    assert "'feature_description': 'material'" in ext.prompts[0]

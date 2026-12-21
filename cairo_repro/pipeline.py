@@ -25,7 +25,7 @@ from __future__ import annotations
 import json
 import random
 import warnings
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -85,6 +85,8 @@ class PipelineConfig:
     dataset_domain: str
     templates: Templates
     keys: tuple[str, ...]  # objective keys; injected (key discovery is not ported)
+    # Shown to the LLM as `feature_description`; defaults to the key name.
+    key_descriptions: Mapping[str, str] = field(default_factory=dict)
     n_neg_per_pos: int = 1
     seed: int = 0
     batch_size: int = 256
@@ -132,14 +134,26 @@ def extract_objectives(
     config: PipelineConfig,
     llm: ChatModel,
 ) -> list[dict[str, Any]]:
-    """Objective table rows (one per item) from one LLM call per item."""
-    keys = list(config.keys)
+    """Objective table rows (one per item) from one LLM call per item.
+
+    The features are `feature_name`/`feature_description` objects, as the
+    official prompt expects, passed as a Python list repr like the official code.
+    """
+    features = str(
+        [
+            {
+                "feature_name": k,
+                "feature_description": config.key_descriptions.get(k, k),
+            }
+            for k in config.keys
+        ]
+    )
     prompts = [
         render_key_prompt(
             config.templates.extraction,
             config.dataset_domain,
             item_description(m),
-            keys,
+            features,
         )
         for m in meta_rows
     ]
@@ -159,15 +173,22 @@ def profile_users(
     config: PipelineConfig,
     llm: ChatModel,
     embed: TextEncoder,
+    *,
+    profile_llm: ChatModel | None = None,
 ) -> pd.DataFrame:
-    """User profile table: `user_id`, `user_profile` (text), `embedding`."""
+    """User profile table: `user_id`, `user_profile` (text), `embedding`.
+
+    Review aspects use `llm`; the profile text uses `profile_llm` if given.
+    """
     prompts = [
         review_prompt(config.templates.aspect, config.dataset_domain, r.title, r.text)
         for r in reviews.itertuples(index=False)
     ]
-    ask = _complete_or_empty(llm)
     aspects = collect_aspects(
-        list(range(len(prompts))), prompts, ask, config.chunk_size
+        list(range(len(prompts))),
+        prompts,
+        _complete_or_empty(llm),
+        config.chunk_size,
     )
     joined = group_extractions(list(enumerate(reviews["user_id"].tolist())), aspects)
     users = list(joined)
@@ -178,7 +199,7 @@ def profile_users(
             )
             for u in users
         ],
-        ask,
+        _complete_or_empty(profile_llm or llm),
         config.chunk_size,
     )
     rows = profile_rows(
@@ -262,10 +283,16 @@ def run_profiler(
     config: PipelineConfig,
     llm: ChatModel,
     encoder: TextEncoder,
+    *,
+    extraction_llm: ChatModel | None = None,
+    aspect_llm: ChatModel | None = None,
+    profile_llm: ChatModel | None = None,
 ) -> PipelineResult:
     """Run the profiler on one dataset.
 
-    `interactions` needs `user_id`, `parent_asin` and `timestamp`.
+    `interactions` needs `user_id`, `parent_asin` and `timestamp`. `llm` is the
+    default for every LLM call; the per-stage arguments override it, so each
+    stage can use its own response format.
     """
     torch.manual_seed(config.seed)
     known = {m["parent_asin"] for m in item_meta}
@@ -277,9 +304,15 @@ def run_profiler(
         interactions = interactions[interactions["parent_asin"].isin(known)]
     splits, user_idx, asin_idx = build_splits(interactions, config)
 
-    objectives = extract_objectives(item_meta, config, llm)
+    objectives = extract_objectives(item_meta, config, extraction_llm or llm)
     items = encode_items(objectives, config.keys, encoder)
-    user_profiles = profile_users(reviews, config, llm, encoder)
+    user_profiles = profile_users(
+        reviews,
+        config,
+        aspect_llm or llm,
+        encoder,
+        profile_llm=profile_llm,
+    )
     vector_names = ["user_profile", *config.keys, *TEXT_META_FEATURES]
     item_vector_names = vector_names[1:]
 
