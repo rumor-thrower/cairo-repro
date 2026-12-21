@@ -4,19 +4,18 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from types import SimpleNamespace
 
 import numpy as np
 import torch
+
+from writers.common import adafs_args
 
 
 def write_adafs(out: Path) -> None:
     from profiler.AdaFS.model import AdaFS_hard
 
     torch.manual_seed(0)
-    args = SimpleNamespace(
-        dropout=0.0, controller=True, useBN=True, k=4, useWeight=True, reWeight=True
-    )
+    args = adafs_args()
     num_vec, vec_dim, embed_dim = 6, 5, 16
     model = AdaFS_hard(
         args,
@@ -47,9 +46,7 @@ def write_adafs_categorical(out: Path, official: Path) -> None:
     """AdaFS_hard with two categorical and six vector features (eval, stage 1)."""
     from profiler.AdaFS.model import AdaFS_hard
 
-    args = SimpleNamespace(
-        dropout=0.0, controller=True, useBN=True, k=4, useWeight=True, reWeight=True
-    )
+    args = adafs_args()
     torch.manual_seed(11)
     model = AdaFS_hard(
         args,
@@ -92,9 +89,7 @@ def write_train_step(out: Path, official: Path) -> None:
     from profiler.AdaFS.model import AdaFS_hard
     from profiler.train_fs import train
 
-    args = SimpleNamespace(
-        dropout=0.0, controller=True, useBN=True, k=4, useWeight=True, reWeight=True
-    )
+    args = adafs_args()
     torch.manual_seed(5)
     model = AdaFS_hard(
         args,
@@ -201,9 +196,7 @@ def write_train_step_categorical(out: Path, official: Path) -> None:
     from profiler.AdaFS.model import AdaFS_hard
     from profiler.train_fs import train
 
-    args = SimpleNamespace(
-        dropout=0.0, controller=True, useBN=True, k=4, useWeight=True, reWeight=True
-    )
+    args = adafs_args()
     torch.manual_seed(21)
     model = AdaFS_hard(
         args,
@@ -333,9 +326,7 @@ def write_evaluation(out: Path, official: Path) -> None:
         warnings.simplefilter("ignore")
         single_class_auc = float(roc_auc_score([1, 1, 1], [0.1, 0.2, 0.3]))
 
-    args = SimpleNamespace(
-        dropout=0.0, controller=True, useBN=True, k=4, useWeight=True, reWeight=True
-    )
+    args = adafs_args()
     torch.manual_seed(41)
     model = AdaFS_hard(
         args,

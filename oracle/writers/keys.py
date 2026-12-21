@@ -8,6 +8,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from writers.common import patched
+
 
 def write_extraction(out: Path, official: Path) -> None:
     """Key extraction, objective table and subjective table, with the LLM stubbed.
@@ -70,9 +72,7 @@ def write_extraction(out: Path, official: Path) -> None:
             vecs = [[float(len(t)), float(sum(map(ord, t)) % 97)] for t in texts]
             return {"dense_vecs": np.array(vecs, dtype=np.float32)}
 
-    original = objective_mod.ask_prompts
-    objective_mod.ask_prompts = fake_ask
-    try:
+    with patched(objective_mod, ask_prompts=fake_ask):
         with tempfile.TemporaryDirectory() as tmp:
             paths = {
                 "extract_keys_prompt_path": str(
@@ -107,8 +107,6 @@ def write_extraction(out: Path, official: Path) -> None:
                 ]
             )
             objective_df = generate_objective_profiles(extracted, meta, paths)
-    finally:
-        objective_mod.ask_prompts = original
 
     subjective_profiles = [
         {
@@ -236,10 +234,7 @@ def write_key_discovery(out: Path, official: Path) -> None:
         calls.append({"prompts": list(prompts), "answers": answers})
         return answers
 
-    original = (objective_mod.BGEM3FlagModel, objective_mod.ask_prompts)
-    objective_mod.BGEM3FlagModel = FakeBGE
-    objective_mod.ask_prompts = fake_ask
-    try:
+    with patched(objective_mod, BGEM3FlagModel=FakeBGE, ask_prompts=fake_ask):
         with tempfile.TemporaryDirectory() as tmp:
             paths = {
                 "feature_init_prompt_path": str(
@@ -262,8 +257,6 @@ def write_key_discovery(out: Path, official: Path) -> None:
             reduce_template = Path(paths["feature_agg_prompt_path"]).read_text(
                 encoding="utf-8"
             )
-    finally:
-        objective_mod.BGEM3FlagModel, objective_mod.ask_prompts = original
 
     embeddings = np.stack([vector(d) for d in descriptions])
     oracle = {

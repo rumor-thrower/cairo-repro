@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
 import torch
+
+from writers.common import adafs_args, read_rerank_template
 
 
 def write_metrics(out: Path) -> None:
@@ -84,8 +85,7 @@ def write_rerank(out: Path, official: Path) -> None:
     from reranking.main import _gt_rank, _parse_ranking_asin
     from reranking.prompt_builder import build_rerank_prompt
 
-    template = (official / "prompts" / "rerank.txt").read_text(encoding="utf-8")
-    template = template.replace("{dataset_domain}", "Video Games")  # fixed domain
+    template = read_rerank_template(official)
 
     sample = {
         "user_id": "U1",
@@ -215,8 +215,7 @@ def write_ablation(out: Path, official: Path) -> None:
 
     from reranking.prompt_builder import build_rerank_prompt
 
-    template = (official / "prompts" / "rerank.txt").read_text(encoding="utf-8")
-    template = template.replace("{dataset_domain}", "Video Games")
+    template = read_rerank_template(official)
     sample = {
         "user_id": "U1",
         "history": ["A1", "A2", "A3"],
@@ -405,9 +404,7 @@ def write_selection(out: Path, official: Path) -> None:
         }
     text_cases["no_info"] = [float(x) for x in no_info]
 
-    args = SimpleNamespace(
-        dropout=0.0, controller=True, useBN=True, k=2, useWeight=True, reWeight=True
-    )
+    args = adafs_args(k=2)
     cat_names = ["user_id", "parent_asin", "average_rating", "rating_number", "price"]
     vec_names = ["user_profile", "Genre", "main_category", "store"]
     item_vec = ["Genre", "main_category", "store"]

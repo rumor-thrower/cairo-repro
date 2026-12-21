@@ -8,6 +8,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from writers.common import patched
+
 
 def write_aspects(out: Path, official: Path) -> None:
     """Review aspect extraction with the LLM stubbed (chunking, prompts, saving).
@@ -43,9 +45,7 @@ def write_aspects(out: Path, official: Path) -> None:
         answers = [f'{{"call": {n}, "i": {i}}}' for i in range(len(prompts))]
         return answers[:-1] if n == 2 else answers
 
-    original = subj.ask_prompts
-    subj.ask_prompts = fake_ask
-    try:
+    with patched(subj, ask_prompts=fake_ask):
         with tempfile.TemporaryDirectory() as tmp:
             paths = {
                 "review_aspects_prompt_path": str(
@@ -57,8 +57,6 @@ def write_aspects(out: Path, official: Path) -> None:
                 None, reviews, "Video Games", paths, chunk_size=2
             )
             restored = read_review_aspects(paths)
-    finally:
-        subj.ask_prompts = original
 
     oracle = {
         "template": (official / "prompts" / "extract-aspects.txt").read_text(
@@ -122,9 +120,7 @@ def write_user_profiles(out: Path, official: Path) -> None:
             vecs = [[float(len(t)), float(sum(map(ord, t)) % 97)] for t in texts]
             return {"dense_vecs": np.array(vecs, dtype=np.float32)}
 
-    original_ask, original_model = subj.ask_prompts, subj.BGEM3FlagModel
-    subj.ask_prompts, subj.BGEM3FlagModel = fake_ask, Encoder
-    try:
+    with patched(subj, ask_prompts=fake_ask, BGEM3FlagModel=Encoder):
         with tempfile.TemporaryDirectory() as tmp:
             paths = {
                 "user_profile_prompt_path": str(
@@ -145,8 +141,6 @@ def write_user_profiles(out: Path, official: Path) -> None:
                 missing_outcome = "no error"
             except Exception as exc:  # recorded as the official behaviour
                 missing_outcome = f"{type(exc).__name__}: {exc}"
-    finally:
-        subj.ask_prompts, subj.BGEM3FlagModel = original_ask, original_model
 
     oracle = {
         "template": template,
@@ -254,9 +248,7 @@ def write_item_profiles(out: Path, official: Path) -> None:
         calls.append({"prompts": list(prompts), "answers": answers})
         return answers
 
-    original = subj.ask_prompts
-    subj.ask_prompts = fake_ask
-    try:
+    with patched(subj, ask_prompts=fake_ask):
         with tempfile.TemporaryDirectory() as tmp:
             paths = {
                 "subjective_profile_prompt_path": str(
@@ -276,8 +268,6 @@ def write_item_profiles(out: Path, official: Path) -> None:
             template = Path(paths["subjective_profile_prompt_path"]).read_text(
                 encoding="utf-8"
             )
-    finally:
-        subj.ask_prompts = original
 
     oracle = {
         "dataset_domain": domain,
