@@ -15,8 +15,12 @@ adapter returns None and warns, so the pipeline can skip the item.
 
 from __future__ import annotations
 
+import json
+import threading
+import time
 import warnings
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from typing import Any
 
 
@@ -31,6 +35,8 @@ class OpenAIChat:
         json_object: bool = False,
         system_message: str | None = None,
         max_workers: int = 1,
+        store: bool = False,
+        call_log: Path | None = None,
     ):
         if max_workers < 1:
             raise ValueError("max_workers must be at least 1")
@@ -41,6 +47,12 @@ class OpenAIChat:
         self.json_object = json_object
         self.system_message = system_message
         self.max_workers = max_workers
+        # `store` asks OpenAI to keep requests for the dashboard logs; the prompts
+        # then go to OpenAI storage, so it is off by default. `call_log` appends
+        # every call to a local JSONL file, for `tail -f`.
+        self.store = store
+        self.call_log = call_log
+        self._log_lock = threading.Lock()
 
     def complete(self, prompts: list[str]) -> list[str | None]:
         """One answer per prompt, in prompt order.
@@ -71,9 +83,33 @@ class OpenAIChat:
         }
         if self.json_object:
             kwargs["response_format"] = {"type": "json_object"}
+        if self.store:
+            kwargs["store"] = True
+        answer: str | None = None
+        error: str | None = None
+        started = time.time()
         try:
             resp = self.client.chat.completions.create(**kwargs)
-            return resp.choices[0].message.content
+            answer = resp.choices[0].message.content
         except Exception as exc:  # the SDK raises several error types
+            error = str(exc)
             warnings.warn(f"LLM call failed: {exc}")
-            return None
+        self._log(prompt, answer, error, time.time() - started)
+        return answer
+
+    def _log(
+        self, prompt: str, answer: str | None, error: str | None, seconds: float
+    ) -> None:
+        if self.call_log is None:
+            return
+        record = {
+            "time": time.strftime("%Y-%m-%dT%H:%M:%S"),
+            "seconds": round(seconds, 2),
+            "model": self.model,
+            "prompt": prompt,
+            "answer": answer,
+            "error": error,
+        }
+        line = json.dumps(record, ensure_ascii=False) + "\n"
+        with self._log_lock, self.call_log.open("a") as f:
+            f.write(line)

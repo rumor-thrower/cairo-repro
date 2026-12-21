@@ -66,7 +66,12 @@ def build_llm(args: argparse.Namespace):
         sys.exit("The openai package is needed for --llm openai: pip install openai")
     from cairo_repro.llm import OpenAIChat
 
-    chat = OpenAIChat(OpenAI(), model=args.openai_model)
+    chat = OpenAIChat(
+        OpenAI(),
+        model=args.openai_model,
+        store=args.store_openai_logs,
+        call_log=args.out / "llm_calls.jsonl",
+    )
     return CappedChat(chat, args.max_llm_calls)
 
 
@@ -95,6 +100,11 @@ def main() -> None:
     ap.add_argument("--llm", choices=["stub", "openai"], default="stub")
     ap.add_argument("--openai-model", default="gpt-4o-mini")
     ap.add_argument("--max-llm-calls", type=int, default=1200)
+    ap.add_argument(
+        "--store-openai-logs",
+        action="store_true",
+        help="keep requests in OpenAI dashboard logs (OpenAI stores the prompts)",
+    )
     args = ap.parse_args()
     llm = build_llm(args)  # checks the key before the slow file passes
 

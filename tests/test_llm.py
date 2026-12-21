@@ -111,3 +111,24 @@ def test_failed_call_gives_none_and_warns():
     texts = [str(w.message) for w in rec]
     assert any("boom" in t for t in texts)
     assert any("1 of 2" in t for t in texts)
+
+
+def test_store_flag_is_sent_only_when_set():
+    client, fake = _client(["a", "b"])
+    OpenAIChat(client).complete(["p1"])
+    OpenAIChat(client, store=True).complete(["p2"])
+    assert "store" not in fake.calls[0]
+    assert fake.calls[1]["store"] is True
+
+
+def test_call_log_records_each_call_including_failures(tmp_path):
+    import json
+
+    client, _ = _client(["ok", RuntimeError("boom")])
+    log = tmp_path / "calls.jsonl"
+    with pytest.warns(UserWarning):
+        OpenAIChat(client, call_log=log).complete(["p1", "p2"])
+    rows = [json.loads(line) for line in log.read_text().splitlines()]
+    assert [r["prompt"] for r in rows] == ["p1", "p2"]
+    assert rows[0]["answer"] == "ok" and rows[0]["error"] is None
+    assert rows[1]["answer"] is None and "boom" in rows[1]["error"]
