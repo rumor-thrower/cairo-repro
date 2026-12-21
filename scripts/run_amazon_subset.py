@@ -16,6 +16,11 @@ Users are drawn among those with at least `--min-interactions` reviews, with a
 fixed seed. Their reviews and the metadata of the items they touched are written
 to `--out`. The LLM and the embedder are the offline stubs, so the numbers show
 the wiring works, not the quality of the profiles.
+
+After the profiler, the reranking stage runs once per user with a test pair
+(stage `rerank`, same `--llm` switch, same `--max-llm-calls` cap). Its candidates
+and traits are TEMPORARY inputs from `temp_rerank_inputs`. They check the wiring
+only: the numbers cannot be compared with the paper's.
 """
 
 from __future__ import annotations
@@ -33,10 +38,21 @@ from typing import Any
 
 import pandas as pd
 
-from cairo_repro.artifacts import write_artifacts
+from cairo_repro.artifacts import write_artifacts, write_rerank_artifact
+from cairo_repro.dataset import negative_pool
 from cairo_repro.events import EventLog
-from cairo_repro.pipeline import PipelineConfig, Templates, run_profiler
-from cairo_repro.stubs import HashEncoder, StubLLM
+from cairo_repro.pipeline import (
+    PipelineConfig,
+    PipelineResult,
+    Templates,
+    run_profiler,
+    run_rerank,
+)
+from cairo_repro.rerank import Objectives, RerankInputs, RerankSample, Subjective
+from cairo_repro.stubs import HashEncoder, StubClient
+
+# 19 negatives and the ground truth make 20 candidates, as the official prompt says.
+RERANK_NEGATIVES = 19
 
 # Placeholder descriptions for the hand-picked test keys. Real keys come from
 # key discovery, which is not ported yet.
@@ -77,27 +93,35 @@ class CappedChat:
 
 
 def build_llms(args: argparse.Namespace) -> dict[str, object]:
-    """One chat model per stage. Extraction and aspects ask for JSON."""
-    if args.llm == "stub":
-        stub = StubLLM()
-        return {"extraction": stub, "aspect": stub, "profile": stub}
-    key = os.environ.get("OPENAI_API_KEY")
-    if not key:
-        sys.exit(
-            "OPENAI_API_KEY is not set. Run `export OPENAI_API_KEY=...` in this "
-            "terminal, then rerun."
-        )
-    try:
-        from openai import OpenAI
-    except ImportError:
-        sys.exit("The openai package is needed for --llm openai: pip install openai")
+    """One chat model per stage, each logging to `llm_calls.jsonl`.
+
+    `--llm stub` goes through the same adapter with a stub client, so its log has
+    the same lines as a real run. Only the real run is capped by `--max-llm-calls`.
+    Extraction, aspects and reranking ask for JSON.
+    """
     from cairo_repro.llm import OpenAIChat
 
-    client = OpenAI()
+    if args.llm == "stub":
+        client, model, budget = StubClient(), "stub", None
+    else:
+        key = os.environ.get("OPENAI_API_KEY")
+        if not key:
+            sys.exit(
+                "OPENAI_API_KEY is not set. Run `export OPENAI_API_KEY=...` in this "
+                "terminal, then rerun."
+            )
+        try:
+            from openai import OpenAI
+        except ImportError:
+            sys.exit(
+                "The openai package is needed for --llm openai: pip install openai"
+            )
+        client, model = OpenAI(), args.openai_model
+        budget = Budget(args.max_llm_calls)
+
     log = args.out / "llm_calls.jsonl"
-    budget = Budget(args.max_llm_calls)
     common = dict(
-        model=args.openai_model,
+        model=model,
         store=args.store_openai_logs,
         call_log=log,
         run_id=args.run_id,
@@ -108,16 +132,17 @@ def build_llms(args: argparse.Namespace) -> dict[str, object]:
         "extraction": ("extraction", True),
         "aspect": ("aspect", True),
         "profile": ("user_profile", False),
+        "rerank": ("rerank", True),
     }
+    chats = {
+        role: OpenAIChat(client, json_object=json_obj, stage=stage, **common)
+        for role, (stage, json_obj) in stages.items()
+    }
+    if budget is None:
+        return chats
     return {
         "budget": budget,
-        **{
-            role: CappedChat(
-                OpenAIChat(client, json_object=json_obj, stage=stage, **common),
-                budget,
-            )
-            for role, (stage, json_obj) in stages.items()
-        },
+        **{role: CappedChat(chat, budget) for role, chat in chats.items()},
     }
 
 
@@ -129,14 +154,97 @@ def load_templates(prompts_dir: Path | None) -> Templates:
         extraction=(prompts_dir / "extract-obj.txt").read_text(),
         aspect=(prompts_dir / "extract-aspects.txt").read_text(),
         user_profile=(prompts_dir / "extract-user-profile.txt").read_text(),
+        rerank=(prompts_dir / "rerank.txt").read_text(),
     )
 
 
+# The stub rerank prompt starts with "RERANK" (StubLLM relies on that) and ends
+# with the candidate ids after "IDs:".
 TEMPLATES = Templates(
     extraction="EXTRACT {dataset_domain} {item_description} {features}",
     aspect="ASPECT {dataset_domain} {review}",
     user_profile="PROFILE {dataset_domain} {review_extractions}",
+    rerank=(
+        "RERANK {dataset_domain}\nProfile: {user_profile}\n"
+        "History:\n{history}\nCandidates:\n{candidates}\nIDs: {asin_list}"
+    ),
 )
+
+
+def _embed(encoder, texts: list[str]) -> list[list[float]]:
+    return encoder.encode(texts)["dense_vecs"].tolist() if texts else []
+
+
+def temp_rerank_inputs(
+    interactions: pd.DataFrame,
+    meta: Sequence[dict[str, Any]],
+    result: PipelineResult,
+    encoder,
+    seed: int,
+) -> tuple[list[RerankSample], dict[str, str], RerankInputs, int]:
+    """TEMPORARY candidates and traits, for checking the reranking wiring only.
+
+    The paper's numbers cannot be compared with anything produced here. The rules:
+      * Ground truth: each user's last interaction, the test pair as in
+        `split_interactions`. History: the user's earlier interactions, in order.
+      * Candidates: the ground truth plus 19 items drawn at random, with
+        `random.Random(seed)`, from the items the user never interacted with
+        (`negative_pool`). The list is then shuffled. Users with fewer than 19
+        such items are skipped. The official method takes these from the BPR-MF
+        top-50 of unobserved items; BPR-MF is not ported.
+      * Traits: one placeholder trait per item, named "stub trait". Its embedding
+        and the user's embedding come from the same encoder as the profiles.
+      * Masks: the profiler's selection, which covers test pairs only. Other
+        items therefore show their title alone.
+
+    Returns `(samples, gold, inputs, skipped_users)`.
+    """
+    known = {m["parent_asin"] for m in meta}
+    interactions = interactions[interactions["parent_asin"].isin(known)]
+    pool = negative_pool(interactions)
+    rng = random.Random(seed)
+    samples: list[RerankSample] = []
+    gold: dict[str, str] = {}
+    skipped = 0
+    for user, frame in interactions.sort_values(["user_id", "timestamp"]).groupby(
+        "user_id", sort=True
+    ):
+        *history, target = frame["parent_asin"].tolist()
+        negatives = pool.get(user, [])
+        if len(negatives) < RERANK_NEGATIVES:
+            skipped += 1
+            continue
+        candidates = [target, *rng.sample(negatives, RERANK_NEGATIVES)]
+        rng.shuffle(candidates)
+        samples.append(RerankSample(user, history, candidates))
+        gold[user] = target
+
+    asins = [m["parent_asin"] for m in meta]
+    traits = _embed(encoder, [f"stub trait; placeholder for {a}" for a in asins])
+    subjectives = [
+        Subjective(
+            trait_id=f"{a}-stub",
+            parent_asin=a,
+            name="stub trait",
+            description=f"placeholder for {a}",
+            embedding=vec,
+        )
+        for a, vec in zip(asins, traits, strict=True)
+    ]
+    users = list(result.profile_trace.texts)
+    user_vecs = _embed(encoder, [result.profile_trace.texts[u] for u in users])
+    columns = sorted({k for o in result.objectives for k in o} - {"parent_asin"})
+    inputs = RerankInputs(
+        subjectives=subjectives,
+        objectives=Objectives(
+            columns=columns,
+            rows={o["parent_asin"]: o for o in result.objectives},
+        ),
+        masks=result.selected,
+        user_embeddings=dict(zip(users, user_vecs, strict=True)),
+        item_meta={m["parent_asin"]: m for m in meta},
+    )
+    return samples, gold, inputs, skipped
 
 
 def read_jsonl(path: Path):
@@ -218,13 +326,14 @@ def main() -> None:
         search_epochs=2,
     )
     interactions = reviews[["user_id", "parent_asin", "timestamp"]]
+    encoder = HashEncoder()
     result = run_profiler(
         interactions,
         meta,
         reviews,
         config,
         llms["aspect"],
-        HashEncoder(),
+        encoder,
         extraction_llm=llms["extraction"],
         aspect_llm=llms["aspect"],
         profile_llm=llms["profile"],
@@ -232,6 +341,26 @@ def main() -> None:
     )
     artifacts = write_artifacts(result, reviews, args.out)
     print(f"artifacts: {artifacts}")
+
+    samples, gold, rerank_inputs, skipped = temp_rerank_inputs(
+        interactions, meta, result, encoder, args.seed
+    )
+    rerank = run_rerank(
+        samples,
+        gold,
+        rerank_inputs,
+        config,
+        llms["rerank"],
+        profiles=result.profile_trace.texts,
+        events=events,
+    )
+    rerank_path = write_rerank_artifact(rerank, args.out)
+    statuses = Counter(row["status"] for row in rerank.rows)
+    print(
+        f"rerank: {len(samples)} users ranked, {skipped} skipped (too few "
+        f"unobserved items); statuses {dict(statuses)}; artifact: {rerank_path}"
+    )
+    print(f"rerank metrics (temporary candidates, not the paper's): {rerank.metrics}")
     kinds = Counter()
     if events.path is not None and events.path.exists():
         kinds = Counter(json.loads(line)["kind"] for line in events.path.open())
