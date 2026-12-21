@@ -24,6 +24,21 @@ from cairo_repro.model_inputs import (
 )
 
 
+def _ranked_item_features(
+    mask_row: torch.Tensor,
+    feature_names: Sequence[str],
+    item_names: set[str],
+) -> list[str]:
+    """Return the item-level features with a positive mask weight, highest first."""
+    weighted = [
+        (name, float(mask_row[j]))
+        for j, name in enumerate(feature_names)
+        if name in item_names and float(mask_row[j]) > 0
+    ]
+    weighted.sort(key=lambda x: -x[1])
+    return [name for name, _ in weighted]
+
+
 def select_objectives(
     model: AdaFSHard,
     user_ids: Sequence[str],
@@ -99,11 +114,7 @@ def select_objectives(
     item_names = set(item_vector_names) | set(item_categorical_names)
     selected: dict[str, dict[str, list[str]]] = {}
     for i, (uid, asin) in enumerate(kept):
-        weighted = [
-            (name, float(all_masks[i, j]))
-            for j, name in enumerate(feature_names)
-            if name in item_names and float(all_masks[i, j]) > 0
-        ]
-        weighted.sort(key=lambda x: -x[1])
-        selected.setdefault(uid, {})[asin] = [name for name, _ in weighted]
+        selected.setdefault(uid, {})[asin] = _ranked_item_features(
+            all_masks[i], feature_names, item_names
+        )
     return selected
