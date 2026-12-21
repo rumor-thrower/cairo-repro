@@ -8,8 +8,9 @@ Usage:
 LLM: `--llm stub` (default) runs offline. `--llm openai` calls the OpenAI API
 with the key from the `OPENAI_API_KEY` environment variable. Set it in your own
 terminal, for example `export OPENAI_API_KEY=...`. The key is never a
-command-line argument and is never printed. `--max-llm-calls` stops the run
-before it exceeds the cap.
+command-line argument and is never printed. `--max-llm-calls` caps the total
+calls across all stages. With `--llm openai`, `--prompts-dir` points at the
+official `prompts/` folder, so the real templates are used.
 
 Users are drawn among those with at least `--min-interactions` reviews, with a
 fixed seed. Their reviews and the metadata of the items they touched are written
@@ -32,28 +33,45 @@ import pandas as pd
 from cairo_repro.pipeline import PipelineConfig, Templates, run_profiler
 from cairo_repro.stubs import HashEncoder, StubLLM
 
+# Placeholder descriptions for the hand-picked test keys. Real keys come from
+# key discovery, which is not ported yet.
+KEY_DESCRIPTIONS = {
+    "color": "the main color of the item",
+    "material": "the main material the item is made of",
+}
 
-class CappedChat:
-    """Wraps a chat model and stops the run once `cap` prompts were sent."""
 
-    def __init__(self, inner, cap: int):
-        self.inner = inner
+class Budget:
+    """Counts prompts sent across all stages, shared by every wrapper."""
+
+    def __init__(self, cap: int):
         self.cap = cap
         self.sent = 0
 
+
+class CappedChat:
+    """Wraps a chat model; stops the run once the shared budget is spent."""
+
+    def __init__(self, inner, budget: Budget):
+        self.inner = inner
+        self.budget = budget
+
     def complete(self, prompts: list[str]) -> list[str | None]:
-        if self.sent + len(prompts) > self.cap:
+        b = self.budget
+        if b.sent + len(prompts) > b.cap:
             raise RuntimeError(
-                f"LLM call cap reached: {self.sent} sent, {len(prompts)} more "
-                f"would exceed --max-llm-calls={self.cap}"
+                f"LLM call cap reached: {b.sent} sent, {len(prompts)} more "
+                f"would exceed --max-llm-calls={b.cap}"
             )
-        self.sent += len(prompts)
+        b.sent += len(prompts)
         return self.inner.complete(prompts)
 
 
-def build_llm(args: argparse.Namespace):
+def build_llms(args: argparse.Namespace) -> dict[str, object]:
+    """One chat model per stage. Extraction and aspects ask for JSON."""
     if args.llm == "stub":
-        return StubLLM()
+        stub = StubLLM()
+        return {"extraction": stub, "aspect": stub, "profile": stub}
     key = os.environ.get("OPENAI_API_KEY")
     if not key:
         sys.exit(
@@ -66,13 +84,29 @@ def build_llm(args: argparse.Namespace):
         sys.exit("The openai package is needed for --llm openai: pip install openai")
     from cairo_repro.llm import OpenAIChat
 
-    chat = OpenAIChat(
-        OpenAI(),
-        model=args.openai_model,
-        store=args.store_openai_logs,
-        call_log=args.out / "llm_calls.jsonl",
+    client = OpenAI()
+    log = args.out / "llm_calls.jsonl"
+    budget = Budget(args.max_llm_calls)
+    common = dict(model=args.openai_model, store=args.store_openai_logs, call_log=log)
+    return {
+        "budget": budget,
+        "extraction": CappedChat(
+            OpenAIChat(client, json_object=True, **common), budget
+        ),
+        "aspect": CappedChat(OpenAIChat(client, json_object=True, **common), budget),
+        "profile": CappedChat(OpenAIChat(client, json_object=False, **common), budget),
+    }
+
+
+def load_templates(prompts_dir: Path | None) -> Templates:
+    """Stub templates by default; the official `prompts/` files when given."""
+    if prompts_dir is None:
+        return TEMPLATES
+    return Templates(
+        extraction=(prompts_dir / "extract-obj.txt").read_text(),
+        aspect=(prompts_dir / "extract-aspects.txt").read_text(),
+        user_profile=(prompts_dir / "extract-user-profile.txt").read_text(),
     )
-    return CappedChat(chat, args.max_llm_calls)
 
 
 TEMPLATES = Templates(
@@ -101,12 +135,20 @@ def main() -> None:
     ap.add_argument("--openai-model", default="gpt-4o-mini")
     ap.add_argument("--max-llm-calls", type=int, default=1200)
     ap.add_argument(
+        "--prompts-dir",
+        type=Path,
+        help="official prompts/ folder (with --llm openai only)",
+    )
+    ap.add_argument(
         "--store-openai-logs",
         action="store_true",
         help="keep requests in OpenAI dashboard logs (OpenAI stores the prompts)",
     )
     args = ap.parse_args()
-    llm = build_llm(args)  # checks the key before the slow file passes
+    if args.prompts_dir and args.llm != "openai":
+        sys.exit("--prompts-dir needs --llm openai: the stub matches its own templates")
+    templates = load_templates(args.prompts_dir)
+    llms = build_llms(args)  # checks the key before the slow file passes
 
     reviews_path = args.raw / "review_categories" / f"{args.category}.jsonl"
     meta_path = args.raw / "meta_categories" / f"meta_{args.category}.jsonl"
@@ -136,8 +178,9 @@ def main() -> None:
 
     config = PipelineConfig(
         dataset_domain=args.category.replace("_", " "),
-        templates=TEMPLATES,
-        keys=("color", "material"),
+        templates=templates,
+        keys=tuple(KEY_DESCRIPTIONS),
+        key_descriptions=KEY_DESCRIPTIONS,
         n_neg_per_pos=1,
         seed=args.seed,
         batch_size=256,
@@ -146,7 +189,19 @@ def main() -> None:
         search_epochs=2,
     )
     interactions = reviews[["user_id", "parent_asin", "timestamp"]]
-    result = run_profiler(interactions, meta, reviews, config, llm, HashEncoder())
+    result = run_profiler(
+        interactions,
+        meta,
+        reviews,
+        config,
+        llms["aspect"],
+        HashEncoder(),
+        extraction_llm=llms["extraction"],
+        aspect_llm=llms["aspect"],
+        profile_llm=llms["profile"],
+    )
+    if "budget" in llms:
+        print(f"LLM prompts sent: {llms['budget'].sent}")
 
     print(f"test AUC: {result.auc:.4f}  logloss: {result.logloss:.4f}")
     for h in result.history:
