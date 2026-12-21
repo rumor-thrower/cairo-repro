@@ -1,0 +1,60 @@
+"""Write a run's intermediate values to `out/artifacts/` for inspection.
+
+Only small values are written: objective rows, aspect answers, user extraction
+text and profile text, the selected features, and the training history.
+Embeddings are not written, since they are large and can be recomputed.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pandas as pd
+
+from cairo_repro.pipeline import PipelineResult
+
+
+def _jsonl(path: Path, rows: list[dict]) -> None:
+    with path.open("w") as f:
+        for row in rows:
+            f.write(json.dumps(row, ensure_ascii=False) + "\n")
+
+
+def write_artifacts(result: PipelineResult, reviews: pd.DataFrame, out: Path) -> Path:
+    """Write the artifacts into `out/artifacts/` and return that folder."""
+    folder = out / "artifacts"
+    folder.mkdir(parents=True, exist_ok=True)
+    _jsonl(folder / "objectives.jsonl", result.objectives)
+
+    trace = result.profile_trace
+    if trace is not None:
+        _jsonl(
+            folder / "aspects.jsonl",
+            [
+                {
+                    "review_index": i,
+                    "user_id": reviews["user_id"].iloc[i],
+                    "parent_asin": reviews["parent_asin"].iloc[i],
+                    "answer": answer,
+                }
+                for i, answer in sorted(trace.aspects.items())
+            ],
+        )
+        _jsonl(
+            folder / "profiles.jsonl",
+            [
+                {
+                    "user_id": user,
+                    "review_extractions": trace.extractions[user],
+                    "user_profile": text,
+                }
+                for user, text in trace.texts.items()
+            ],
+        )
+
+    (folder / "selected.json").write_text(
+        json.dumps(result.selected, ensure_ascii=False, indent=1)
+    )
+    (folder / "history.json").write_text(json.dumps(result.history, indent=1))
+    return folder

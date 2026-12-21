@@ -33,6 +33,7 @@ from typing import Any
 
 import pandas as pd
 
+from cairo_repro.artifacts import write_artifacts
 from cairo_repro.events import EventLog
 from cairo_repro.pipeline import PipelineConfig, Templates, run_profiler
 from cairo_repro.stubs import HashEncoder, StubLLM
@@ -229,6 +230,8 @@ def main() -> None:
         profile_llm=llms["profile"],
         events=events,
     )
+    artifacts = write_artifacts(result, reviews, args.out)
+    print(f"artifacts: {artifacts}")
     kinds = Counter()
     if events.path is not None and events.path.exists():
         kinds = Counter(json.loads(line)["kind"] for line in events.path.open())

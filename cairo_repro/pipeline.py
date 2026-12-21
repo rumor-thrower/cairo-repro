@@ -104,6 +104,20 @@ class PipelineConfig:
     num_trials: int = 3
 
 
+@dataclass(frozen=True)
+class ProfileTrace:
+    """Intermediate values of the profile stage, kept for inspection.
+
+    `aspects` maps a review index to its aspect answer; `extractions` maps a
+    user to the joined answers in its profile prompt; `texts` maps a user to
+    its profile text. Embeddings are not kept.
+    """
+
+    aspects: dict[int, str]
+    extractions: dict[str, str]
+    texts: dict[str, str]
+
+
 @dataclass
 class PipelineResult:
     test: EvalResult
@@ -111,6 +125,9 @@ class PipelineResult:
     categorical_dims: list[int]
     vector_names: list[str]
     history: list[dict[str, float]] = field(default_factory=list)
+    # Intermediate values, for inspection. Embeddings and encoded tables are not kept.
+    objectives: list[dict[str, Any]] = field(default_factory=list)
+    profile_trace: ProfileTrace | None = None
 
     @property
     def auc(self) -> float:
@@ -221,8 +238,8 @@ def profile_users(
     *,
     profile_llm: ChatModel | None = None,
     events: EventLog | None = None,
-) -> pd.DataFrame:
-    """User profile table: `user_id`, `user_profile` (text), `embedding`.
+) -> tuple[pd.DataFrame, ProfileTrace]:
+    """User profile table (`user_id`, `user_profile`, `embedding`) and its trace.
 
     Review aspects use `llm`; the profile text uses `profile_llm` if given.
     """
@@ -286,7 +303,12 @@ def profile_users(
         texts,
         lambda ts: embed.encode(ts, batch_size=24, max_length=2048)["dense_vecs"],
     )
-    return pd.DataFrame(rows)
+    trace = ProfileTrace(
+        aspects=dict(aspects),
+        extractions=dict(joined),
+        texts=dict(zip(users, texts, strict=True)),
+    )
+    return pd.DataFrame(rows), trace
 
 
 def _complete_or_empty(
@@ -406,7 +428,7 @@ def run_profiler(
 
     objectives = extract_objectives(item_meta, config, extraction_llm or llm, events)
     items = encode_items(objectives, config.keys, encoder)
-    user_profiles = profile_users(
+    user_profiles, profile_trace = profile_users(
         reviews,
         config,
         aspect_llm or llm,
@@ -482,4 +504,6 @@ def run_profiler(
         categorical_dims=dims,
         vector_names=vector_names,
         history=history,
+        objectives=objectives,
+        profile_trace=profile_trace,
     )
