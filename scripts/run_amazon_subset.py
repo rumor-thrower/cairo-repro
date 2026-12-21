@@ -28,12 +28,20 @@ import sys
 import time
 from collections import Counter
 from collections.abc import Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import pandas as pd
 
-from cairo_repro.pipeline import PipelineConfig, Templates, run_profiler
+from cairo_repro.key_discovery import discover_keys
+from cairo_repro.pipeline import (
+    PipelineConfig,
+    Templates,
+    config_with_keys,
+    item_description,
+    run_profiler,
+)
 from cairo_repro.stubs import HashEncoder, StubLLM
 
 # Placeholder descriptions for the hand-picked test keys. Real keys come from
@@ -166,6 +174,12 @@ def main() -> None:
         help="keep requests in OpenAI dashboard logs (OpenAI stores the prompts)",
     )
     ap.add_argument(
+        "--discover",
+        action="store_true",
+        help="discover keys and make subjective traits (needs --llm openai and "
+        "--prompts-dir with explore-keys, reassess-merge and extract-sub files)",
+    )
+    ap.add_argument(
         "--run-id",
         default=time.strftime("%Y%m%dT%H%M%S"),
         help="tag written to every LLM log line (default: start time)",
@@ -173,6 +187,9 @@ def main() -> None:
     args = ap.parse_args()
     if args.prompts_dir and args.llm != "openai":
         sys.exit("--prompts-dir needs --llm openai: the stub matches its own templates")
+    if args.discover:
+        if args.llm != "openai" or args.prompts_dir is None:
+            sys.exit("--discover needs --llm openai and --prompts-dir")
     templates = load_templates(args.prompts_dir)
     llms = build_llms(args)  # checks the key before the slow file passes
 
@@ -214,6 +231,32 @@ def main() -> None:
         pretrain_epochs=2,
         search_epochs=2,
     )
+    subjective_llm = None
+    if args.discover:
+        dataset_domain = config.dataset_domain
+        descriptions = [item_description(m) for m in meta]
+        embeddings = HashEncoder().encode(descriptions)["dense_vecs"]
+        final_answer = discover_keys(
+            descriptions,
+            embeddings,
+            dataset_domain,
+            (args.prompts_dir / "explore-keys.txt").read_text(),
+            (args.prompts_dir / "reassess-merge.txt").read_text(),
+            llms["extraction"].complete,
+            n_clusters=min(20, len(descriptions)),
+            seed=args.seed,
+        )
+        config = config_with_keys(config, final_answer)
+        print(f"discovered keys: {list(config.keys)}")
+        config = replace(
+            config,
+            templates=replace(
+                config.templates,
+                subjective=(args.prompts_dir / "extract-sub.txt").read_text(),
+            ),
+        )
+        subjective_llm = llms["extraction"]
+
     interactions = reviews[["user_id", "parent_asin", "timestamp"]]
     result = run_profiler(
         interactions,
@@ -225,6 +268,7 @@ def main() -> None:
         extraction_llm=llms["extraction"],
         aspect_llm=llms["aspect"],
         profile_llm=llms["profile"],
+        subjective_llm=subjective_llm,
     )
     if "budget" in llms:
         print(f"LLM prompts sent: {llms['budget'].sent}")
