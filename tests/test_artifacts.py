@@ -38,6 +38,25 @@ def test_artifacts_cover_every_item_review_and_user(tmp_path):
     assert history == result.history
 
 
+def test_subjective_traits_are_written_without_embeddings(tmp_path):
+    from test_pipeline import SUBJECTIVE_TEMPLATES, _JsonProfiles
+
+    interactions, meta, reviews = _synthetic()
+    result = run_profiler(
+        interactions,
+        meta,
+        reviews,
+        _config(templates=SUBJECTIVE_TEMPLATES),
+        StubLLM(),
+        HashEncoder(),
+        subjective_llm=_JsonProfiles(),
+    )
+    folder = write_artifacts(result, reviews, tmp_path)
+    rows = _lines(folder / "subjective.jsonl")
+    assert len(rows) == len(result.subjective) > 0
+    assert all("embedding" not in r and r["name"] for r in rows)
+
+
 def test_embeddings_are_not_written(tmp_path):
     interactions, meta, reviews = _synthetic()
     result = run_profiler(
