@@ -275,3 +275,10 @@ def test_generator_reproduces_committed_key_discovery(generator, tmp_path):
     generator.write_key_discovery(tmp_path, Path(CAIRO_OFFICIAL))
     fresh = json.loads((tmp_path / "key_discovery.json").read_text())
     assert fresh == _load_json("key_discovery.json")
+
+
+@needs_official
+def test_generator_reproduces_committed_item_profiles(generator, tmp_path):
+    generator.write_item_profiles(tmp_path, Path(CAIRO_OFFICIAL))
+    fresh = json.loads((tmp_path / "item_profiles.json").read_text())
+    assert fresh == _load_json("item_profiles.json")

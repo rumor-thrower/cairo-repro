@@ -16,8 +16,12 @@ from cairo_repro.chunking import chunk_slices
 def group_extractions(
     rows: Sequence[tuple[int, str]],
     aspects: dict[int, str],
+    sep: str = ";",
 ) -> dict[str, str]:
-    """Join each user's review extractions with ";", in file order.
+    """Join each group's review extractions with `sep`, in file order.
+
+    Users use ";" (official `generate_user_profiles`); items use "\n" (official
+    `generate_subjective_profiles`). Groups are returned in sorted key order.
 
     `rows` holds (review index, user_id) in file order. Users are returned in
     sorted order, as pandas `groupby` does. A review without an aspect answer
@@ -29,7 +33,7 @@ def group_extractions(
         if idx not in aspects:
             raise ValueError(f"no aspect answer for review index {idx} (user {user})")
         grouped.setdefault(user, []).append(str(aspects[idx]))
-    return {user: ";".join(grouped[user]) for user in sorted(grouped)}
+    return {user: sep.join(grouped[user]) for user in sorted(grouped)}
 
 
 def user_profile_prompt(template: str, dataset_domain: str, extractions: str) -> str:

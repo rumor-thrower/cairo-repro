@@ -44,7 +44,13 @@ from cairo_repro.dataset import (
     split_interactions,
 )
 from cairo_repro.evaluation import EvalResult, evaluate
-from cairo_repro.extraction import objective_table, parse_key_values, render_key_prompt
+from cairo_repro.extraction import (
+    objective_table,
+    parse_key_values,
+    render_key_prompt,
+    subjective_rows,
+)
+from cairo_repro.item_profile import build_item_prompts, parse_item_profiles
 from cairo_repro.model_inputs import entity_tables, gather_rows, row_positions
 from cairo_repro.selection import select_objectives
 from cairo_repro.text_features import (
@@ -80,6 +86,8 @@ class Templates:
     extraction: str  # {dataset_domain} {item_description} {features}
     aspect: str  # {dataset_domain} {review}
     user_profile: str  # {dataset_domain} {review_extractions}
+    # {dataset_domain} {item_summary} {review_extractions}; None = not used
+    subjective: str | None = None
 
 
 @dataclass(frozen=True)
@@ -203,18 +211,10 @@ def extract_objectives(
     return objective_table(extractions, meta_rows)
 
 
-def profile_users(
-    reviews: pd.DataFrame,
-    config: PipelineConfig,
-    llm: ChatModel,
-    embed: TextEncoder,
-    *,
-    profile_llm: ChatModel | None = None,
-) -> pd.DataFrame:
-    """User profile table: `user_id`, `user_profile` (text), `embedding`.
-
-    Review aspects use `llm`; the profile text uses `profile_llm` if given.
-    """
+def extract_review_aspects(
+    reviews: pd.DataFrame, config: PipelineConfig, llm: ChatModel
+) -> dict[int, str]:
+    """Review aspect answers keyed by review position, one LLM call per review."""
     prompts = [
         review_prompt(config.templates.aspect, config.dataset_domain, r.title, r.text)
         for r in reviews.itertuples(index=False)
@@ -236,13 +236,31 @@ def profile_users(
         }
         for i, r in enumerate(reviews.itertuples(index=False))
     ]
-    aspects = collect_aspects(
+    return collect_aspects(
         list(range(len(prompts))),
         prompts,
         _complete_or_empty(llm),
         config.chunk_size,
         metas=aspect_metas,
     )
+
+
+def profile_users(
+    reviews: pd.DataFrame,
+    config: PipelineConfig,
+    llm: ChatModel,
+    embed: TextEncoder,
+    *,
+    profile_llm: ChatModel | None = None,
+    aspects: dict[int, str] | None = None,
+) -> pd.DataFrame:
+    """User profile table: `user_id`, `user_profile` (text), `embedding`.
+
+    Review aspects use `llm` unless `aspects` is given (computed once and shared
+    with `profile_items`); the profile text uses `profile_llm` if given.
+    """
+    if aspects is None:
+        aspects = extract_review_aspects(reviews, config, llm)
     joined = group_extractions(list(enumerate(reviews["user_id"].tolist())), aspects)
     users = list(joined)
     profile_base = _base_segments(config, "user_profile")
@@ -276,6 +294,48 @@ def profile_users(
         lambda ts: embed.encode(ts, batch_size=24, max_length=2048)["dense_vecs"],
     )
     return pd.DataFrame(rows)
+
+
+def profile_items(
+    reviews: pd.DataFrame,
+    objectives: Sequence[Mapping[str, Any]],
+    config: PipelineConfig,
+    llm: ChatModel,
+    embed: TextEncoder,
+    *,
+    aspects: dict[int, str],
+) -> list[dict[str, Any]]:
+    """Subjective trait rows (`subjective_rows`): one per profile, with an embedding.
+
+    `aspects` are the review aspects from `extract_review_aspects`. Items without
+    reviews or without an objective row get no profile. An invalid answer raises
+    ValueError (see `item_profile.py`).
+    """
+    if config.templates.subjective is None:
+        raise ValueError("config.templates.subjective is needed for item profiles")
+    asins, prompts = build_item_prompts(
+        config.templates.subjective,
+        config.dataset_domain,
+        reviews["parent_asin"].tolist(),
+        aspects,
+        objectives,
+    )
+    base = _base_segments(config, "subjective")
+    metas = [{"parent_asin": a, "segments": base} for a in asins]
+    answers = collect_profiles(
+        prompts,
+        lambda batch, metas_: llm.complete(batch, metas_),
+        config.chunk_size,
+        metas=metas,
+    )
+    profiles = [
+        {"parent_asin": a, "profiles": parse_item_profiles(t, a)}
+        for a, t in zip(asins, answers, strict=True)
+    ]
+    return subjective_rows(
+        profiles,
+        lambda ts: embed.encode(ts, batch_size=24, max_length=2048)["dense_vecs"],
+    )
 
 
 def _complete_or_empty(

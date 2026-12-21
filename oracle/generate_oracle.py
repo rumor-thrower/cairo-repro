@@ -1444,6 +1444,137 @@ def write_key_discovery(out: Path, official: Path) -> None:
     )
 
 
+def write_item_profiles(out: Path, official: Path) -> None:
+    """Item subjective profiles: the official function with the LLM stubbed.
+
+    `ask_prompts` is replaced in the official module, so prompt building, the
+    grouping of aspects per item and the JSON parse run as in the official code.
+    """
+    import tempfile
+    import zlib
+
+    import extraction.subjective_profile as subj
+    from extraction.subjective_profile import generate_subjective_profiles
+
+    domain = "Video Games"
+    asins = ["B2", "A1", "B2", "C3", "A1", "B2"]
+    review_text = [
+        ("great mug", "holds heat"),
+        ("bad lid", "leaks"),
+        ("cozy", "warm feel"),
+        ("light cup", "easy to carry"),
+        ("sturdy", "daily use"),
+        ("plain", "fine"),
+    ]
+    reviews = pd.DataFrame(
+        [
+            {
+                "parent_asin": a,
+                "user_id": f"U{i}",
+                "title": t,
+                "text": x,
+            }
+            for i, (a, (t, x)) in enumerate(zip(asins, review_text, strict=True))
+        ]
+    )
+    review_aspects = {i: f"aspect of review {i}" for i in range(len(asins))}
+    objective_rows = [
+        {
+            "parent_asin": "A1",
+            "Brand": "Acme",
+            "Color": "red",
+            "title": "Red Mug",
+            "main_category": "Home",
+            "average_rating": 4.5,
+            "rating_number": 12,
+            "price": 9.99,
+            "store": "Acme",
+        },
+        {
+            "parent_asin": "B2",
+            "Brand": "Bolt",
+            "Color": "blue",
+            "title": "Blue Cup",
+            "main_category": "Home",
+            "average_rating": 3.5,
+            "rating_number": 7,
+            "price": 4.25,
+            "store": "Cupco",
+        },
+        {
+            "parent_asin": "C3",
+            "Brand": "Zed",
+            "Color": "green",
+            "title": "Green Bowl",
+            "main_category": "Kitchen",
+            "average_rating": 4.0,
+            "rating_number": 3,
+            "price": 12.0,
+            "store": "Bowlco",
+        },
+    ]
+    # Every item has reviews. B2 comes first in the file, so sorting matters.
+
+    def fake_answer(prompt: str) -> str:
+        k = zlib.crc32(prompt.encode("utf-8")) % 3
+        profiles = [
+            {
+                "ID": f"P{j + 1}",
+                "Name": f"Trait {k}{j} é",
+                "Description": "a stub trait",
+                "Evidence_Rationale": "This profile is supported by the reviews.",
+            }
+            for j in range(k + 1)
+        ]
+        return json.dumps({"profiles": profiles})
+
+    calls: list[dict] = []
+
+    def fake_ask(client, prompts, *args, **kwargs):
+        answers = [fake_answer(p) for p in prompts]
+        calls.append({"prompts": list(prompts), "answers": answers})
+        return answers
+
+    original = subj.ask_prompts
+    subj.ask_prompts = fake_ask
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = {
+                "subjective_profile_prompt_path": str(
+                    official / "prompts" / "extract-sub.txt"
+                ),
+                "subjective_profiles_save_path": str(Path(tmp) / "subjective.json"),
+            }
+            profiles = generate_subjective_profiles(
+                None,
+                reviews.copy(),
+                review_aspects,
+                domain,
+                pd.DataFrame(objective_rows),
+                paths,
+                chunk_size=8000,
+            )
+            template = Path(paths["subjective_profile_prompt_path"]).read_text(
+                encoding="utf-8"
+            )
+    finally:
+        subj.ask_prompts = original
+
+    oracle = {
+        "dataset_domain": domain,
+        "chunk_size": 8000,
+        "review_asins": asins,
+        "review_aspects": [[i, a] for i, a in review_aspects.items()],
+        "objective_rows": objective_rows,
+        "template": template,
+        "calls": calls,
+        "profiles": profiles,
+    }
+    (out / "item_profiles.json").write_text(
+        json.dumps(oracle, indent=2, ensure_ascii=False)
+    )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--official", type=Path, required=True)
@@ -1469,6 +1600,7 @@ def main() -> None:
     write_selection(args.out, args.official)
     write_split(args.out, args.official)
     write_key_discovery(args.out, args.official)
+    write_item_profiles(args.out, args.official)
 
     meta = {
         "python": platform.python_version(),
