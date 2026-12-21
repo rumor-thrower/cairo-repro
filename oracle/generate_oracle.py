@@ -14,6 +14,7 @@ extraction outputs and cannot run offline (see the design doc, section 7).
 from __future__ import annotations
 
 import argparse
+import importlib.metadata
 import json
 import platform
 import random
@@ -1329,6 +1330,39 @@ def write_split(out: Path, official: Path) -> None:
     (out / "split.json").write_text(json.dumps(oracle, indent=2, ensure_ascii=False))
 
 
+BGE_TEXTS = [
+    "No information",
+    "Wireless noise-cancelling headphones with a 30-hour battery.",
+    "Stainless steel",
+    "The strap broke after two weeks, but the sound is great.",
+    "Board game for 2-4 players, ages 8 and up",
+    "Prefers lightweight, durable materials and neutral colors.",
+    "빠른 배송, 포장 상태 좋아요.",
+    "12.5",
+]
+
+
+def write_bge_embeddings(out: Path) -> None:
+    """Dense BGE-M3 vectors from the official `BGEM3FlagModel`.
+
+    The model is built as in `profiler/main.py` (`use_fp16=True`) and called as
+    in `profiler/preprocess.py` (`batch_size=24, max_length=2048`). On CPU,
+    `FlagEmbedding` turns fp16 off by itself, so the vectors are fp32; the
+    effective setting is stored as `use_fp16_effective`.
+    """
+    from FlagEmbedding import BGEM3FlagModel
+
+    model = BGEM3FlagModel("BAAI/bge-m3", use_fp16=True, devices="cpu")
+    dense = model.encode(BGE_TEXTS, batch_size=24, max_length=2048)["dense_vecs"]
+    np.savez(
+        out / "bge_dense.npz",
+        texts=np.array(BGE_TEXTS),
+        dense_vecs=np.asarray(dense, dtype=np.float32),
+        use_fp16_requested=np.array(True),
+        use_fp16_effective=np.array(bool(model.use_fp16)),
+    )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--official", type=Path, required=True)
@@ -1353,12 +1387,15 @@ def main() -> None:
     write_ablation(args.out, args.official)
     write_selection(args.out, args.official)
     write_split(args.out, args.official)
+    write_bge_embeddings(args.out)
 
     meta = {
         "python": platform.python_version(),
         "torch": torch.__version__,
         "numpy": np.__version__,
         "pandas": pd.__version__,
+        "flagembedding": importlib.metadata.version("FlagEmbedding"),
+        "transformers": importlib.metadata.version("transformers"),
         "device": "cpu",
         "files": sorted(p.name for p in args.out.iterdir() if p.name != "meta.json"),
     }
