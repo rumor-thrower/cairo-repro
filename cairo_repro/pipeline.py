@@ -188,18 +188,23 @@ def _segment(
 
 
 def _recorded(
-    spans: Mapping[str, Span], items: Sequence[tuple[str, str, str]]
+    prompt: str, spans: Mapping[str, Span], items: Sequence[tuple[str, str]]
 ) -> list[dict[str, Any]]:
-    """Segments for the `(name, source, text)` items the prompt actually used.
+    """Segments for the `(name, source)` items the prompt actually used.
 
-    A value the template does not place in the prompt gets no segment, so every
-    recorded text appears in its prompt at its span.
+    The text is the prompt's slice at the span, so it is the value that was
+    inserted by construction. A value the template does not place in the prompt
+    gets no segment.
     """
-    return [_segment(n, s, t, spans[n]) for n, s, t in items if n in spans]
+    return [
+        _segment(n, s, prompt[spans[n][0] : spans[n][1]], spans[n])
+        for n, s in items
+        if n in spans
+    ]
 
 
 def _base_segments(
-    config: PipelineConfig, stage: str, spans: Mapping[str, Span]
+    config: PipelineConfig, stage: str, prompt: str, spans: Mapping[str, Span]
 ) -> list[dict[str, Any]]:
     """Segments every prompt of a stage shares: its template and the domain.
 
@@ -208,9 +213,7 @@ def _base_segments(
     """
     return [
         _segment("template", f"config.templates.{stage}", None),
-        *_recorded(
-            spans, [("dataset_domain", "config.dataset_domain", config.dataset_domain)]
-        ),
+        *_recorded(prompt, spans, [("dataset_domain", "config.dataset_domain")]),
     ]
 
 
@@ -254,17 +257,18 @@ def extract_objectives(
         {
             "parent_asin": m["parent_asin"],
             "segments": [
-                *_base_segments(config, "extraction", spans),
+                *_base_segments(config, "extraction", prompt, spans),
                 *_recorded(
+                    prompt,
                     spans,
                     [
-                        ("item_description", f"metadata:{m['parent_asin']}", d),
-                        ("features", "config.keys", features),
+                        ("item_description", f"metadata:{m['parent_asin']}"),
+                        ("features", "config.keys"),
                     ],
                 ),
             ],
         }
-        for m, d, (_, spans) in zip(meta_rows, descriptions, rendered, strict=True)
+        for m, (prompt, spans) in zip(meta_rows, rendered, strict=True)
     ]
     answers: list[str | None] = []
     for sl in chunk_slices(len(prompts), config.chunk_size):
@@ -294,33 +298,26 @@ def profile_users(
     Review aspects use `llm`; the profile text uses `profile_llm` if given.
     """
     review_rows = list(reviews.itertuples(index=False))
-    rendered = [
+    aspect_rendered = [
         review_prompt_spans(
             config.templates.aspect, config.dataset_domain, r.title, r.text
         )
         for r in review_rows
     ]
-    prompts = [prompt for prompt, _ in rendered]
+    prompts = [prompt for prompt, _ in aspect_rendered]
     aspect_metas = [
         {
             "review_index": i,
             "user_id": r.user_id,
             "parent_asin": r.parent_asin,
             "segments": [
-                *_base_segments(config, "aspect", spans),
-                *_recorded(
-                    spans,
-                    [
-                        (
-                            "review",
-                            f"reviews[{i}]",
-                            json.dumps({"title": r.title, "text": r.text}),
-                        )
-                    ],
-                ),
+                *_base_segments(config, "aspect", prompt, spans),
+                *_recorded(prompt, spans, [("review", f"reviews[{i}]")]),
             ],
         }
-        for i, (r, (_, spans)) in enumerate(zip(review_rows, rendered, strict=True))
+        for i, (r, (prompt, spans)) in enumerate(
+            zip(review_rows, aspect_rendered, strict=True)
+        )
     ]
     aspects = collect_aspects(
         list(range(len(prompts))),
@@ -331,34 +328,29 @@ def profile_users(
     )
     joined = group_extractions(list(enumerate(reviews["user_id"].tolist())), aspects)
     users = list(joined)
-    rendered = [
+    profile_rendered = [
         user_profile_prompt_spans(
             config.templates.user_profile, config.dataset_domain, joined[u]
         )
         for u in users
     ]
     texts = collect_profiles(
-        [prompt for prompt, _ in rendered],
+        [prompt for prompt, _ in profile_rendered],
         _complete_or_empty(profile_llm or llm, events, "user_profile"),
         config.chunk_size,
         metas=[
             {
                 "user_id": u,
                 "segments": [
-                    *_base_segments(config, "user_profile", spans),
+                    *_base_segments(config, "user_profile", prompt, spans),
                     *_recorded(
+                        prompt,
                         spans,
-                        [
-                            (
-                                "review_extractions",
-                                f"aspect answers of user {u}",
-                                joined[u],
-                            )
-                        ],
+                        [("review_extractions", f"aspect answers of user {u}")],
                     ),
                 ],
             }
-            for u, (_, spans) in zip(users, rendered, strict=True)
+            for u, (prompt, spans) in zip(users, profile_rendered, strict=True)
         ],
     )
     rows = profile_rows(
@@ -612,15 +604,14 @@ def run_rerank(
             raise ValueError(f"ground truth of user {s.user_id} is not a candidate")
     profiles = profiles or {}
 
+    domain = {"dataset_domain": config.dataset_domain}
     prompts: list[str] = []
     metas: list[dict[str, Any]] = []
     for s in samples:
         parts = rerank_parts(s, inputs, options, rng)
         profile = profiles.get(s.user_id, "")
         prompt, spans = fill_rerank_template_spans(
-            template,
-            {**parts, "dataset_domain": config.dataset_domain},
-            profile,
+            template, {**parts, **domain}, profile
         )
         prompts.append(prompt)
         metas.append(
@@ -629,13 +620,14 @@ def run_rerank(
                 "gt_asin": gold[s.user_id],
                 "candidates": list(s.candidates),
                 "segments": [
-                    *_base_segments(config, "rerank", spans),
+                    *_base_segments(config, "rerank", prompt, spans),
                     *_recorded(
+                        prompt,
                         spans,
                         [
-                            ("user_profile", f"profile of user {s.user_id}", profile),
-                            ("history", "sample.history", parts["history"]),
-                            ("candidates", "sample.candidates", parts["candidates"]),
+                            ("user_profile", f"profile of user {s.user_id}"),
+                            ("history", "sample.history"),
+                            ("candidates", "sample.candidates"),
                         ],
                     ),
                 ],
