@@ -12,6 +12,8 @@ import math
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
+from cairo_repro.prompt_spans import Span, fill_with_spans
+
 NUMERIC_META = ("average_rating", "rating_number", "price")
 META_COLUMNS = (
     "title",
@@ -43,10 +45,22 @@ def render_key_prompt(
     `features` is inserted with `str()`, as the official code does: a Python
     list repr (single quotes), not JSON, even though the template says JSON.
     """
-    return template.format(
-        dataset_domain=dataset_domain,
-        item_description=item_description,
-        features=features,
+    return render_key_prompt_spans(
+        template, dataset_domain, item_description, features
+    )[0]
+
+
+def render_key_prompt_spans(
+    template: str, dataset_domain: str, item_description: str, features: object
+) -> tuple[str, dict[str, Span]]:
+    """`render_key_prompt` plus the span of each value in the prompt."""
+    return fill_with_spans(
+        template,
+        {
+            "dataset_domain": dataset_domain,
+            "item_description": item_description,
+            "features": str(features),
+        },
     )
 
 

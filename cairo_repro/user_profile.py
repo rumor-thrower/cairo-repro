@@ -11,6 +11,7 @@ from collections.abc import Callable, Sequence
 from typing import Any
 
 from cairo_repro.chunking import chunk_slices
+from cairo_repro.prompt_spans import Span, fill_with_spans
 
 
 def group_extractions(
@@ -33,8 +34,16 @@ def group_extractions(
 
 
 def user_profile_prompt(template: str, dataset_domain: str, extractions: str) -> str:
-    return template.format(
-        dataset_domain=dataset_domain, review_extractions=extractions
+    return user_profile_prompt_spans(template, dataset_domain, extractions)[0]
+
+
+def user_profile_prompt_spans(
+    template: str, dataset_domain: str, extractions: str
+) -> tuple[str, dict[str, Span]]:
+    """`user_profile_prompt` plus the span of each value in the prompt."""
+    return fill_with_spans(
+        template,
+        {"dataset_domain": dataset_domain, "review_extractions": extractions},
     )
 
 

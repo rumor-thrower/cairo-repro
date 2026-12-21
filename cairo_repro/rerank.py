@@ -16,6 +16,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 
 from cairo_repro.extraction import strip_code_fences
+from cairo_repro.prompt_spans import Span, fill_with_spans
 from cairo_repro.subjective import rank_traits
 
 # Metadata fields the official code reads when an item has no objective row.
@@ -256,10 +257,20 @@ def fill_rerank_template(
     template: str, parts: Mapping[str, str], user_profile_text: str | None = None
 ) -> str:
     """Put the blocks from `rerank_parts` into the template. No randomness here."""
-    kwargs = dict(parts)
+    return fill_rerank_template_spans(template, parts, user_profile_text)[0]
+
+
+def fill_rerank_template_spans(
+    template: str,
+    values: Mapping[str, str],
+    user_profile_text: str | None = None,
+) -> tuple[str, dict[str, Span]]:
+    """`fill_rerank_template` plus the span of each value. `values` holds the blocks
+    from `rerank_parts`, and may hold more (such as `dataset_domain`)."""
+    kwargs = dict(values)
     if user_profile_text is not None:
         kwargs["user_profile"] = user_profile_text
-    return template.format(**kwargs)
+    return fill_with_spans(template, kwargs)
 
 
 def parse_ranking(raw: str, candidates: Sequence[str]) -> list[str]:

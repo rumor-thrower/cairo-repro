@@ -12,6 +12,7 @@ from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 from cairo_repro.chunking import chunk_slices
+from cairo_repro.prompt_spans import Span, fill_with_spans
 
 
 def review_prompt(template: str, dataset_domain: str, title: str, text: str) -> str:
@@ -20,8 +21,17 @@ def review_prompt(template: str, dataset_domain: str, title: str, text: str) -> 
     `json.dumps` keeps the default `ensure_ascii=True`, so non-ASCII characters
     are escaped, as in the official code.
     """
+    return review_prompt_spans(template, dataset_domain, title, text)[0]
+
+
+def review_prompt_spans(
+    template: str, dataset_domain: str, title: str, text: str
+) -> tuple[str, dict[str, Span]]:
+    """`review_prompt` plus the span of each value. `review` is `json.dumps` output."""
     review = json.dumps({"title": title, "text": text})
-    return template.format(dataset_domain=dataset_domain, review=review)
+    return fill_with_spans(
+        template, {"dataset_domain": dataset_domain, "review": review}
+    )
 
 
 def collect_aspects(
