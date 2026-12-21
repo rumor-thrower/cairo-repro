@@ -303,9 +303,8 @@ def extract_objectives(
         parsed = parse_key_values(answer, meta["parent_asin"])
         if parsed is not None:
             extractions.append(parsed)
-        elif events is not None:
-            kind = _answer_status(answer, parsed=False)
-            events.record("extraction", kind, parent_asin=meta["parent_asin"])
+        else:
+            _record_extraction_failure(events, answer, meta["parent_asin"])
     return objective_table(extractions, meta_rows)
 
 
@@ -318,6 +317,18 @@ def _answer_status(answer: str | None, *, parsed: bool) -> str:
     if answer is None:
         return "call_failed"
     return "ok" if parsed else "unparseable"
+
+
+def _record_extraction_failure(
+    events: EventLog | None,
+    answer: str | None,
+    parent_asin: str,
+) -> None:
+    """Log an extraction answer that yielded no key/value pairs, if logging is on."""
+    if events is None:
+        return
+    kind = _answer_status(answer, parsed=False)
+    events.record("extraction", kind, parent_asin=parent_asin)
 
 
 def _aspect_meta(
