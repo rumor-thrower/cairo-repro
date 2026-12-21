@@ -298,6 +298,15 @@ def extract_objectives(
     answers: list[str | None] = []
     for sl in chunk_slices(len(prompts), config.chunk_size):
         answers.extend(llm.complete(prompts[sl], metas[sl]))
+    return objective_table(_parse_extractions(meta_rows, answers, events), meta_rows)
+
+
+def _parse_extractions(
+    meta_rows: Sequence[dict[str, Any]],
+    answers: Sequence[str | None],
+    events: EventLog | None,
+) -> list[dict[str, Any]]:
+    """Parsed extraction per answer that yielded one; failures go to `events`."""
     extractions = []
     for meta, answer in zip(meta_rows, answers, strict=True):
         parsed = parse_key_values(answer, meta["parent_asin"])
@@ -305,7 +314,7 @@ def extract_objectives(
             extractions.append(parsed)
         else:
             _record_extraction_failure(events, answer, meta["parent_asin"])
-    return objective_table(extractions, meta_rows)
+    return extractions
 
 
 def _answer_status(answer: str | None, *, parsed: bool) -> str:
