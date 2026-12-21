@@ -292,6 +292,27 @@ def fill_rerank_template_spans(
     return fill_with_spans(template, kwargs)
 
 
+def _collect_valid_asins(entries: list, valid: set[str]) -> list[str]:
+    """Stripped ASINs from `entries` that are in `valid`, first occurrence only.
+    Each entry is an object with "asin" or a bare string; others are skipped."""
+    seen: set[str] = set()
+    ranked: list[str] = []
+    for entry in entries:
+        if isinstance(entry, dict):
+            asin = entry.get("asin", "")
+        elif isinstance(entry, str):
+            asin = entry
+        else:
+            continue
+        if not isinstance(asin, str):
+            continue
+        asin = asin.strip()
+        if asin in valid and asin not in seen:
+            seen.add(asin)
+            ranked.append(asin)
+    return ranked
+
+
 def parse_ranking(raw: str, candidates: Sequence[str]) -> list[str]:
     """Candidate ASINs in the order the model ranked them.
 
@@ -314,23 +335,7 @@ def parse_ranking(raw: str, candidates: Sequence[str]) -> list[str]:
     if not isinstance(entries, list):
         return []
 
-    valid = set(candidates)
-    seen: set[str] = set()
-    ranked: list[str] = []
-    for entry in entries:
-        if isinstance(entry, dict):
-            asin = entry.get("asin", "")
-        elif isinstance(entry, str):
-            asin = entry
-        else:
-            continue
-        if not isinstance(asin, str):
-            continue
-        asin = asin.strip()
-        if asin in valid and asin not in seen:
-            seen.add(asin)
-            ranked.append(asin)
-    return ranked
+    return _collect_valid_asins(entries, set(candidates))
 
 
 def gt_rank(ranked: Sequence[str], gt: str, n_candidates: int) -> int:
