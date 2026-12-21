@@ -558,6 +558,26 @@ def fit_schedule(
     return history
 
 
+def _drop_items_without_metadata(
+    interactions: pd.DataFrame,
+    known: set[str],
+    events: EventLog | None,
+) -> pd.DataFrame:
+    """Drop interactions of items missing from `known`, warning and recording each item.
+
+    The official left join keeps such rows with NaN features, which the model
+    cannot take, so they are dropped before the split.
+    """
+    unknown = set(interactions["parent_asin"]) - known
+    if not unknown:
+        return interactions
+    warnings.warn(f"dropping interactions of {len(unknown)} items without metadata")
+    if events is not None:
+        for asin in sorted(unknown):
+            events.record("data", "no_metadata", parent_asin=asin)
+    return interactions[interactions["parent_asin"].isin(known)]
+
+
 def run_profiler(
     interactions: pd.DataFrame,
     item_meta: Sequence[dict[str, Any]],
@@ -581,15 +601,7 @@ def run_profiler(
     """
     torch.manual_seed(config.seed)
     known = {m["parent_asin"] for m in item_meta}
-    unknown = set(interactions["parent_asin"]) - known
-    if unknown:
-        # The official left join keeps such rows with NaN features, which the
-        # model cannot take, so they are dropped before the split.
-        warnings.warn(f"dropping interactions of {len(unknown)} items without metadata")
-        if events is not None:
-            for asin in sorted(unknown):
-                events.record("data", "no_metadata", parent_asin=asin)
-        interactions = interactions[interactions["parent_asin"].isin(known)]
+    interactions = _drop_items_without_metadata(interactions, known, events)
     splits, user_idx, asin_idx = build_splits(interactions, config)
 
     objectives = extract_objectives(item_meta, config, extraction_llm or llm, events)
