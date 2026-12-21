@@ -488,6 +488,8 @@ def main() -> None:
             inputs=rerank_inputs,
             samples=samples,
             gold=gold,
+            profiles=result.profile_trace.texts,
+            rerank_rows=rerank.rows,
             run_info={
                 "run_id": args.run_id,
                 "seed": args.seed,

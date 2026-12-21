@@ -88,6 +88,8 @@ def built(tmp_path):
         inputs=inputs,
         samples=samples,
         gold={"u0": "a1"},
+        profiles={"u0": "likes cozy games"},
+        rerank_rows=[{"user_id": "u0", "status": "ok", "ranking": ["a1"]}],
         run_info={"run_id": "test"},
     )
     return folder, model, items, users
@@ -159,3 +161,10 @@ def test_unknown_format_is_rejected(built):
     (folder / "manifest.json").write_text(json.dumps(manifest))
     with pytest.raises(ValueError, match="index format"):
         load_index(folder)
+
+
+def test_profiles_and_recorded_rerank_rows_are_loaded(built):
+    folder, _, _, _ = built
+    loaded = load_index(folder)
+    assert loaded.profiles == {"u0": "likes cozy games"}
+    assert loaded.rerank_rows["u0"]["ranking"] == ["a1"]

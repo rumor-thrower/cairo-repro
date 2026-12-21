@@ -12,6 +12,8 @@ Layout of the index folder (no pickle; arrays in `.npz`, text in `.json`/`.jsonl
   users.npz       `user_id` and the user profile embeddings
   traits.npz      embeddings of the subjective traits; traits.jsonl has their text
   objectives.jsonl, item_meta.jsonl, samples.jsonl   the rows of the rerank inputs
+  profiles.jsonl  user profile text (for display)
+  rerank.jsonl    the reranking answers recorded in the run (for display)
 """
 
 from __future__ import annotations
@@ -49,6 +51,8 @@ class OfflineIndex:
     inputs: RerankInputs
     samples: dict[str, RerankSample]
     gold: dict[str, str]
+    profiles: dict[str, str]
+    rerank_rows: dict[str, dict[str, Any]]
 
     @property
     def categorical_order(self) -> list[str]:
@@ -93,6 +97,8 @@ def write_index(
     inputs: RerankInputs,
     samples: Sequence[RerankSample],
     gold: Mapping[str, str],
+    profiles: Mapping[str, str],
+    rerank_rows: Sequence[Mapping[str, Any]],
     run_info: Mapping[str, Any],
 ) -> Path:
     """Write the index into `out` (created if needed) and return that folder.
@@ -142,6 +148,11 @@ def write_index(
             for s in samples
         ],
     )
+    _write_jsonl(
+        out / "profiles.jsonl",
+        [{"user_id": u, "profile": t} for u, t in profiles.items()],
+    )
+    _write_jsonl(out / "rerank.jsonl", rerank_rows)
     torch.save(model.state_dict(), out / "model.pt")
     manifest = {
         "format": INDEX_FORMAT,
@@ -227,7 +238,13 @@ def load_index(folder: Path) -> OfflineIndex:
         ),
         item_meta=item_meta,
     )
+    profiles = {
+        r["user_id"]: r["profile"] for r in _read_jsonl(folder / "profiles.jsonl")
+    }
+    rerank_rows = {r["user_id"]: r for r in _read_jsonl(folder / "rerank.jsonl")}
     return OfflineIndex(
+        profiles=profiles,
+        rerank_rows=rerank_rows,
         manifest=manifest,
         model=model,
         items=item_table,
