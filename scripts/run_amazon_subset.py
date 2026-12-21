@@ -40,7 +40,8 @@ from typing import Any
 import pandas as pd
 
 from cairo_repro.artifacts import write_artifacts, write_rerank_artifact
-from cairo_repro.dataset import negative_pool
+from cairo_repro.bpr import fit_bpr, rerank_candidates
+from cairo_repro.dataset import split_interactions
 from cairo_repro.events import EventLog
 from cairo_repro.key_discovery import discover_keys
 from cairo_repro.pipeline import (
@@ -190,16 +191,18 @@ def temp_rerank_inputs(
     encoder,
     seed: int,
 ) -> tuple[list[RerankSample], dict[str, str], RerankInputs, int]:
-    """TEMPORARY candidates and traits, for checking the reranking wiring only.
+    """Candidates from BPR-MF, and TEMPORARY traits, for checking the reranking wiring.
 
-    The paper's numbers cannot be compared with anything produced here. The rules:
+    The traits are still placeholders, so the numbers cannot be compared with
+    the paper's. The rules:
       * Ground truth: each user's last interaction, the test pair as in
         `split_interactions`. History: the user's earlier interactions, in order.
-      * Candidates: the ground truth plus 19 items drawn at random, with
-        `random.Random(seed)`, from the items the user never interacted with
-        (`negative_pool`). The list is then shuffled. Users with fewer than 19
-        such items are skipped. The official method takes these from the BPR-MF
-        top-50 of unobserved items; BPR-MF is not ported.
+      * Candidates: BPR-MF is trained on the training split only (`fit_bpr`).
+        The candidates are the ground truth plus 19 items drawn with
+        `random.Random(seed)` from the top-50 unobserved items of that model
+        (`rerank_candidates`). "Observed" means any interaction of the user, as
+        in the official sample. The list is then shuffled. Users without enough
+        such items, or without training rows, are skipped.
       * Traits: one placeholder trait per item, named "stub trait". Its embedding
         and the user's embedding come from the same encoder as the profiles.
       * Masks: the profiler's selection, which covers test pairs only. Other
@@ -209,7 +212,9 @@ def temp_rerank_inputs(
     """
     known = {m["parent_asin"] for m in meta}
     interactions = interactions[interactions["parent_asin"].isin(known)]
-    pool = negative_pool(interactions)
+    train, _, _ = split_interactions(interactions)
+    items = sorted(known)
+    bpr = fit_bpr(train, items, seed=seed)
     rng = random.Random(seed)
     samples: list[RerankSample] = []
     gold: dict[str, str] = {}
@@ -218,12 +223,20 @@ def temp_rerank_inputs(
         "user_id", sort=True
     ):
         *history, target = frame["parent_asin"].tolist()
-        negatives = pool.get(user, [])
-        if len(negatives) < RERANK_NEGATIVES:
+        if user not in bpr:
             skipped += 1
             continue
-        candidates = [target, *rng.sample(negatives, RERANK_NEGATIVES)]
-        rng.shuffle(candidates)
+        candidates = rerank_candidates(
+            bpr,
+            user,
+            set(frame["parent_asin"]),
+            target,
+            rng,
+            n_negatives=RERANK_NEGATIVES,
+        )
+        if candidates is None:
+            skipped += 1
+            continue
         samples.append(RerankSample(user, history, candidates))
         gold[user] = target
 

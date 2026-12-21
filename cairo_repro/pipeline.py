@@ -14,7 +14,7 @@ it needs candidates and traits that the profiler does not produce.
 Keys come from `config.keys`. They are either given, or discovered with
 `key_discovery.py` and applied with `config_with_keys`. Subjective traits come
 from `item_profile.py` (`profile_items`) when `config.templates.subjective` is set.
-Not ported: the reranking candidates (BPR-MF candidate generation). The LLM and
+Reranking candidates come from `bpr.py` (BPR-MF top-50). The LLM and
 the embedder are injected, so nothing here calls a network. Clustering for key
 discovery takes embeddings from the caller (BGE-M3 in the official code).
 
