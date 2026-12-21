@@ -15,7 +15,7 @@ the user and item embeddings. Ties in the ranking are broken by item order.
 from __future__ import annotations
 
 import random
-from collections.abc import Hashable, Sequence
+from collections.abc import Hashable, Iterable, Sequence
 from dataclasses import dataclass
 
 import numpy as np
@@ -26,6 +26,23 @@ from torch.nn import functional as F
 
 TOP_K = 50
 N_NEGATIVES = 19
+
+
+def _take_unobserved(
+    ranked: Iterable[Hashable], observed: set[Hashable], k: int
+) -> list[Hashable]:
+    """Return the first `k` items of `ranked` that are not in `observed`.
+
+    `ranked` is consumed lazily, so iteration stops as soon as `k` items are kept.
+    """
+    top: list[Hashable] = []
+    for item in ranked:
+        if item in observed:
+            continue
+        top.append(item)
+        if len(top) == k:
+            break
+    return top
 
 
 @dataclass(frozen=True)
@@ -65,15 +82,7 @@ class BPRModel:
         """Return up to `k` items with the highest score that are not in `observed`."""
         scores = self.item_vecs @ self.user_vecs[self.user_index[user]]
         order = np.argsort(-scores, kind="stable")
-        top: list[Hashable] = []
-        for j in order:
-            item = self.item_ids[j]
-            if item in observed:
-                continue
-            top.append(item)
-            if len(top) == k:
-                break
-        return top
+        return _take_unobserved((self.item_ids[j] for j in order), observed, k)
 
 
 def fit_bpr(
