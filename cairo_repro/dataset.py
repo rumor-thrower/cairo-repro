@@ -51,6 +51,20 @@ def negative_pool(interactions: pd.DataFrame) -> dict[Hashable, list[Hashable]]:
     return pool
 
 
+def _negative_rows(
+    user: Hashable,
+    available: Sequence[Hashable],
+    n_neg: int,
+    rng: random.Random,
+) -> list[dict[str, Hashable]]:
+    """Sample up to `n_neg` label-0 rows for one user from `available`."""
+    n = min(n_neg, len(available))
+    return [
+        {"user_id": user, "parent_asin": item, "label": 0}
+        for item in rng.sample(list(available), n)
+    ]
+
+
 def add_negative_samples(
     positives: pd.DataFrame,
     pool: dict[Hashable, Sequence[Hashable]],
@@ -65,10 +79,7 @@ def add_negative_samples(
     pos = positives.assign(label=1)
     neg_rows: list[dict[str, Hashable]] = []
     for user in positives["user_id"]:
-        available = pool[user]
-        n = min(n_neg_per_pos, len(available))
-        for item in rng.sample(list(available), n):
-            neg_rows.append({"user_id": user, "parent_asin": item, "label": 0})
+        neg_rows.extend(_negative_rows(user, pool[user], n_neg_per_pos, rng))
     neg = pd.DataFrame(neg_rows, columns=["user_id", "parent_asin", "label"])
     return pd.concat([pos, neg], ignore_index=True)
 
