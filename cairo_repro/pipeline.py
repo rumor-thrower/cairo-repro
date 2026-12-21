@@ -304,9 +304,20 @@ def extract_objectives(
         if parsed is not None:
             extractions.append(parsed)
         elif events is not None:
-            kind = "call_failed" if answer is None else "unparseable"
+            kind = _answer_status(answer, parsed=False)
             events.record("extraction", kind, parent_asin=meta["parent_asin"])
     return objective_table(extractions, meta_rows)
+
+
+def _answer_status(answer: str | None, *, parsed: bool) -> str:
+    """Classify one LLM answer as `call_failed`, `unparseable` or `ok`.
+
+    `answer` is `None` when the call itself failed; `parsed` says whether
+    parsing the answer yielded anything usable.
+    """
+    if answer is None:
+        return "call_failed"
+    return "ok" if parsed else "unparseable"
 
 
 def _aspect_meta(
@@ -720,12 +731,7 @@ def _rerank_row(
     is logged to `events` when one is given.
     """
     ranking = [] if answer is None else parse_ranking(answer, s.candidates)
-    if answer is None:
-        status = "call_failed"
-    elif not ranking:
-        status = "unparseable"
-    else:
-        status = "ok"
+    status = _answer_status(answer, parsed=bool(ranking))
     row: dict[str, Any] = {
         "user_id": s.user_id,
         "gt_asin": gt,
