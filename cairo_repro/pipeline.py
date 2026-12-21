@@ -44,6 +44,7 @@ from cairo_repro.dataset import (
     split_interactions,
 )
 from cairo_repro.evaluation import EvalResult, evaluate
+from cairo_repro.events import EventLog
 from cairo_repro.extraction import objective_table, parse_key_values, render_key_prompt
 from cairo_repro.model_inputs import entity_tables, gather_rows, row_positions
 from cairo_repro.selection import select_objectives
@@ -151,10 +152,16 @@ def _base_segments(config: PipelineConfig, stage: str) -> list[dict[str, Any]]:
     ]
 
 
+def _ids(meta: dict[str, Any] | None) -> dict[str, Any]:
+    """The id fields of a call's meta, without its segments (for event rows)."""
+    return {} if meta is None else {k: v for k, v in meta.items() if k != "segments"}
+
+
 def extract_objectives(
     meta_rows: Sequence[dict[str, Any]],
     config: PipelineConfig,
     llm: ChatModel,
+    events: EventLog | None = None,
 ) -> list[dict[str, Any]]:
     """Objective table rows (one per item) from one LLM call per item.
 
@@ -200,6 +207,9 @@ def extract_objectives(
         parsed = parse_key_values(answer, meta["parent_asin"])
         if parsed is not None:
             extractions.append(parsed)
+        elif events is not None:
+            kind = "call_failed" if answer is None else "unparseable"
+            events.record("extraction", kind, parent_asin=meta["parent_asin"])
     return objective_table(extractions, meta_rows)
 
 
@@ -210,6 +220,7 @@ def profile_users(
     embed: TextEncoder,
     *,
     profile_llm: ChatModel | None = None,
+    events: EventLog | None = None,
 ) -> pd.DataFrame:
     """User profile table: `user_id`, `user_profile` (text), `embedding`.
 
@@ -239,7 +250,7 @@ def profile_users(
     aspects = collect_aspects(
         list(range(len(prompts))),
         prompts,
-        _complete_or_empty(llm),
+        _complete_or_empty(llm, events, "aspect"),
         config.chunk_size,
         metas=aspect_metas,
     )
@@ -253,7 +264,7 @@ def profile_users(
             )
             for u in users
         ],
-        _complete_or_empty(profile_llm or llm),
+        _complete_or_empty(profile_llm or llm, events, "user_profile"),
         config.chunk_size,
         metas=[
             {
@@ -280,9 +291,24 @@ def profile_users(
 
 def _complete_or_empty(
     llm: ChatModel,
+    events: EventLog | None = None,
+    stage: str = "",
 ) -> Callable[[list[str], list[dict[str, Any]]], list[str]]:
-    """Batch call where a failed (None) answer becomes an empty string."""
-    return lambda batch, metas: [a or "" for a in llm.complete(batch, metas)]
+    """Batch call where a failed (None) answer becomes an empty string.
+
+    Each failed call is recorded as a `call_failed` event for `stage`, with the
+    ids from its meta.
+    """
+
+    def ask(batch: list[str], metas: list[dict[str, Any]]) -> list[str]:
+        answers = llm.complete(batch, metas)
+        if events is not None:
+            for answer, meta in zip(answers, metas, strict=True):
+                if answer is None:
+                    events.record(stage, "call_failed", **_ids(meta))
+        return [a or "" for a in answers]
+
+    return ask
 
 
 def encode_items(
@@ -357,6 +383,7 @@ def run_profiler(
     extraction_llm: ChatModel | None = None,
     aspect_llm: ChatModel | None = None,
     profile_llm: ChatModel | None = None,
+    events: EventLog | None = None,
 ) -> PipelineResult:
     """Run the profiler on one dataset.
 
@@ -371,10 +398,13 @@ def run_profiler(
         # The official left join keeps such rows with NaN features, which the
         # model cannot take, so they are dropped before the split.
         warnings.warn(f"dropping interactions of {len(unknown)} items without metadata")
+        if events is not None:
+            for asin in sorted(unknown):
+                events.record("data", "no_metadata", parent_asin=asin)
         interactions = interactions[interactions["parent_asin"].isin(known)]
     splits, user_idx, asin_idx = build_splits(interactions, config)
 
-    objectives = extract_objectives(item_meta, config, extraction_llm or llm)
+    objectives = extract_objectives(item_meta, config, extraction_llm or llm, events)
     items = encode_items(objectives, config.keys, encoder)
     user_profiles = profile_users(
         reviews,
@@ -382,6 +412,7 @@ def run_profiler(
         aspect_llm or llm,
         encoder,
         profile_llm=profile_llm,
+        events=events,
     )
     vector_names = ["user_profile", *config.keys, *TEXT_META_FEATURES]
     item_vector_names = vector_names[1:]

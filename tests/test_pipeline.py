@@ -173,3 +173,72 @@ def test_aspect_and_profile_segments_point_at_review_and_user():
     assert [s["source"] for s in aspect if s["name"] == "review"] == ["reviews[0]"]
     profile = rec.metas[-1]["segments"]
     assert any(s["name"] == "review_extractions" for s in profile)
+
+
+class _Scripted:
+    """Returns the given answers in order, whatever the prompts are."""
+
+    def __init__(self, answers):
+        self.answers = list(answers)
+
+    def complete(self, prompts, metas=None):
+        return self.answers[: len(prompts)]
+
+
+def test_extraction_failures_are_recorded_as_events(tmp_path):
+    import json
+
+    from cairo_repro.events import EventLog
+
+    _, meta, _ = _synthetic()
+    rows = meta[:3]
+    log = tmp_path / "events.jsonl"
+    llm = _Scripted([None, "not json", None])
+    extract_objectives(rows, _config(), llm, EventLog(log, "r9"))
+    events = [json.loads(line) for line in log.read_text().splitlines()]
+    assert [e["kind"] for e in events] == ["call_failed", "unparseable", "call_failed"]
+    assert [e["parent_asin"] for e in events] == [r["parent_asin"] for r in rows]
+    assert all(e["stage"] == "extraction" and e["run_id"] == "r9" for e in events)
+
+
+def test_failed_aspect_and_profile_calls_are_events(tmp_path):
+    import json
+
+    from cairo_repro.events import EventLog
+
+    _, _, reviews = _synthetic()
+    log = tmp_path / "events.jsonl"
+    llm = _Scripted([None] * len(reviews) + [None] * reviews["user_id"].nunique())
+    profile_users(reviews, _config(), llm, HashEncoder(), events=EventLog(log))
+    events = [json.loads(line) for line in log.read_text().splitlines()]
+    aspect = [e for e in events if e["stage"] == "aspect"]
+    assert len(aspect) == len(reviews)
+    assert [e["review_index"] for e in aspect] == list(range(len(reviews)))
+    assert all(e["kind"] == "call_failed" for e in events)
+    assert any(e["stage"] == "user_profile" for e in events)
+
+
+def test_items_without_metadata_are_recorded_as_no_metadata(tmp_path):
+    import json
+
+    from cairo_repro.events import EventLog
+
+    interactions, meta, reviews = _synthetic()
+    extra = interactions.iloc[[0]].copy()
+    extra["parent_asin"] = "B_NO_META"
+    interactions = pd.concat([interactions, extra], ignore_index=True)
+    log = tmp_path / "events.jsonl"
+    run_profiler(
+        interactions,
+        meta,
+        reviews,
+        _config(),
+        StubLLM(),
+        HashEncoder(),
+        events=EventLog(log),
+    )
+    events = [json.loads(line) for line in log.read_text().splitlines()]
+    dropped = [e for e in events if e["kind"] == "no_metadata"]
+    assert len(dropped) == 1
+    assert dropped[0]["stage"] == "data"
+    assert dropped[0]["parent_asin"] == "B_NO_META"

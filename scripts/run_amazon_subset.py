@@ -33,6 +33,7 @@ from typing import Any
 
 import pandas as pd
 
+from cairo_repro.events import EventLog
 from cairo_repro.pipeline import PipelineConfig, Templates, run_profiler
 from cairo_repro.stubs import HashEncoder, StubLLM
 
@@ -202,6 +203,7 @@ def main() -> None:
         for m in meta:
             f.write(json.dumps(m, ensure_ascii=False) + "\n")
 
+    events = EventLog(args.out / "events.jsonl", args.run_id)
     config = PipelineConfig(
         dataset_domain=args.category.replace("_", " "),
         templates=templates,
@@ -225,7 +227,12 @@ def main() -> None:
         extraction_llm=llms["extraction"],
         aspect_llm=llms["aspect"],
         profile_llm=llms["profile"],
+        events=events,
     )
+    kinds = Counter()
+    if events.path is not None and events.path.exists():
+        kinds = Counter(json.loads(line)["kind"] for line in events.path.open())
+    print(f"events: {dict(kinds) or 'none'}")
     if "budget" in llms:
         print(f"LLM prompts sent: {llms['budget'].sent}")
 
