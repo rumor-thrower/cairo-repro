@@ -107,7 +107,30 @@ def fit_bpr(
         [*user_emb.parameters(), *item_emb.parameters()], lr=config.lr
     )
 
-    n_items = len(item_ids)
+    _train_epochs(
+        users, items, observed, len(item_ids), user_emb, item_emb, opt, config, rng
+    )
+
+    return BPRModel(
+        user_ids,
+        item_ids,
+        user_emb.weight.detach().numpy(),
+        item_emb.weight.detach().numpy(),
+    )
+
+
+def _train_epochs(
+    users: torch.Tensor,
+    items: torch.Tensor,
+    observed: set[tuple[int, int]],
+    n_items: int,
+    user_emb: nn.Embedding,
+    item_emb: nn.Embedding,
+    opt: torch.optim.Optimizer,
+    config: BPRConfig,
+    rng: random.Random,
+) -> None:
+    """Run `config.epochs` passes of minibatch BPR updates, in place."""
     for _ in range(config.epochs):
         order = torch.randperm(len(users))
         for start in range(0, len(order), config.batch_size):
@@ -124,13 +147,6 @@ def fit_bpr(
             opt.zero_grad()
             loss.backward()
             opt.step()
-
-    return BPRModel(
-        user_ids,
-        item_ids,
-        user_emb.weight.detach().numpy(),
-        item_emb.weight.detach().numpy(),
-    )
 
 
 def _negative(
