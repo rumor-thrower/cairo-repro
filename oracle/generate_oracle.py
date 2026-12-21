@@ -1329,6 +1329,121 @@ def write_split(out: Path, official: Path) -> None:
     (out / "split.json").write_text(json.dumps(oracle, indent=2, ensure_ascii=False))
 
 
+def write_key_discovery(out: Path, official: Path) -> None:
+    """Key discovery end to end, with BGE-M3 and the LLM stubbed.
+
+    `BGEM3FlagModel` and `ask_prompts` are replaced inside the official module,
+    so `initialize_key_per_cluster` runs unchanged: KMeans, the chunked candidate
+    prompts, and the iterative merges. Every call is recorded in order, with its
+    prompts and answers, so the package can replay them.
+    """
+    import re
+    import tempfile
+    import zlib
+
+    import extraction.objective_profile as objective_mod
+    from extraction.objective_profile import initialize_key_per_cluster
+    from utils.process_string import strip_markdown_code_fences
+
+    domain = "Video Games"
+    descriptions = [
+        json.dumps(
+            {
+                "title": f"Item {i}",
+                "features": [f"feature {i % 5}"],
+                "description": f"text {i} " * (1 + i % 4),
+            }
+        )
+        for i in range(60)
+    ]
+    descriptions[7] = descriptions[7] + "x" * 3000  # past the 2869-char cut
+
+    def vector(text: str) -> np.ndarray:
+        rng = np.random.default_rng(zlib.crc32(text.encode("utf-8")))
+        return rng.normal(size=8).astype(np.float32)
+
+    class FakeBGE:
+        """Fixed vector per text, in place of BGE-M3."""
+
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def encode(self, texts, batch_size=None, max_length=None):
+            return {"dense_vecs": np.stack([vector(t) for t in texts])}
+
+    def fake_answer(prompt: str) -> str:
+        # Merge prompts contain earlier answers, so they name the keys they merge.
+        names = sorted(set(re.findall(r"Key \d", prompt)))
+        if not names:  # a candidate prompt: pick one key by hash
+            names = [f"Key {zlib.crc32(prompt.encode('utf-8')) % 6}"]
+        features = [
+            {
+                "feature_name": n,
+                "feature_description": f"values of {n}",
+                "reason_of_importance": "stub",
+            }
+            for n in names
+        ]
+        text = json.dumps({"features": features}, indent=2)
+        if zlib.crc32(prompt.encode("utf-8")) % 3 == 0:
+            text = "```json\n" + text + "\n```"  # some answers come fenced
+        return text
+
+    calls: list[dict] = []
+
+    def fake_ask(client, prompts, *args, **kwargs):
+        answers = [fake_answer(p) for p in prompts]
+        calls.append({"prompts": list(prompts), "answers": answers})
+        return answers
+
+    original = (objective_mod.BGEM3FlagModel, objective_mod.ask_prompts)
+    objective_mod.BGEM3FlagModel = FakeBGE
+    objective_mod.ask_prompts = fake_ask
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = {
+                "feature_init_prompt_path": str(
+                    official / "prompts" / "explore-keys.txt"
+                ),
+                "feature_agg_prompt_path": str(
+                    official / "prompts" / "reassess-merge.txt"
+                ),
+                "domain_specific_key_save_path": str(Path(tmp) / "final_keys.json"),
+            }
+            labels = objective_mod.cluster_items(
+                descriptions, paths, "0", n_clusters=20
+            )
+            final = initialize_key_per_cluster(
+                None, domain, descriptions, paths, "0", max_chunk_size=4
+            )
+            init_template = Path(paths["feature_init_prompt_path"]).read_text(
+                encoding="utf-8"
+            )
+            reduce_template = Path(paths["feature_agg_prompt_path"]).read_text(
+                encoding="utf-8"
+            )
+    finally:
+        objective_mod.BGEM3FlagModel, objective_mod.ask_prompts = original
+
+    embeddings = np.stack([vector(d) for d in descriptions])
+    oracle = {
+        "dataset_domain": domain,
+        "n_clusters": 20,
+        "max_chunk_size": 4,
+        "descriptions": descriptions,
+        "embeddings": embeddings.tolist(),
+        "cluster_labels": [int(x) for x in labels],
+        "init_template": init_template,
+        "reduce_template": reduce_template,
+        "calls": calls,
+        "final_answer": final,
+        "features": json.loads(strip_markdown_code_fences(final)),
+    }
+    (out / "key_discovery.json").write_text(
+        json.dumps(oracle, indent=2, ensure_ascii=False)
+    )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--official", type=Path, required=True)
@@ -1353,6 +1468,7 @@ def main() -> None:
     write_ablation(args.out, args.official)
     write_selection(args.out, args.official)
     write_split(args.out, args.official)
+    write_key_discovery(args.out, args.official)
 
     meta = {
         "python": platform.python_version(),
