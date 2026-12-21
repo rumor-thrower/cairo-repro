@@ -10,6 +10,7 @@ from cairo_repro.rerank import (
     build_rerank_prompt,
     gt_rank,
     parse_ranking,
+    subjectives_from_rows,
 )
 
 
@@ -152,3 +153,37 @@ def test_parse_strips_code_fences():
 
 def test_parse_none_returns_empty():
     assert parse_ranking(None, ["C1"]) == []
+
+
+def _trait_rows():
+    # The shape of `subjective_rows`. The model-given IDs repeat across items.
+    return [
+        {"parent_asin": "C1", "ID": "T1", "name": "fun", "description": "playful",
+         "evidence_rationale": "r", "embedding": [1, 0]},
+        {"parent_asin": "C1", "ID": "T2", "name": "calm", "description": "quiet",
+         "evidence_rationale": "r", "embedding": [0, 1]},
+        {"parent_asin": "C2", "ID": "T1", "name": None, "description": None,
+         "evidence_rationale": None, "embedding": [0.5, 0.5]},
+    ]  # fmt: skip
+
+
+def test_subjectives_from_rows_keeps_item_name_description_embedding():
+    traits = subjectives_from_rows(_trait_rows())
+    assert [t.parent_asin for t in traits] == ["C1", "C1", "C2"]
+    assert [t.name for t in traits] == ["fun", "calm", ""]
+    assert traits[0].description == "playful"
+    assert list(traits[1].embedding) == [0.0, 1.0]
+    assert len({t.trait_id for t in traits}) == 3  # same ID "T1" on two items
+
+
+def test_converted_traits_reach_the_prompt_by_user_similarity():
+    inputs = _inputs()
+    inputs.subjectives = subjectives_from_rows(_trait_rows())
+    inputs.user_embeddings = {"U1": [0.1, 0.9], "U2": [0.9, 0.1]}
+    sample = RerankSample("U1", ["A1"], ["C1", "C2"])
+    template = "{candidates}"
+    calm, _ = build_rerank_prompt(sample, inputs, template)
+    fun, _ = build_rerank_prompt(RerankSample("U2", ["A1"], ["C1"]), inputs, template)
+    assert "calm; quiet" in calm and "fun; playful" not in calm
+    assert "fun; playful" in fun and "calm; quiet" not in fun
+    assert "stub trait" not in calm + fun
