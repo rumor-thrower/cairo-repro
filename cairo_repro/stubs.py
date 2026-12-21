@@ -9,12 +9,14 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Sequence
+from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
 
 KEYS = ("color", "material")
 _TITLE = re.compile(r'"title": "([^"]*)"')
+_QUOTED = re.compile(r'"([^"]+)"')
 
 
 class StubLLM:
@@ -22,7 +24,9 @@ class StubLLM:
 
     Extraction prompts get values for `KEYS`. An aspect answer repeats the
     review's title, and a profile answer lists the distinct aspects it was
-    given. So profiles differ between users with different reviews.
+    given. So profiles differ between users with different reviews. A rerank
+    answer ranks the candidates in the order they were listed, so the ground
+    truth lands at a random-looking rank.
     """
 
     def __init__(self, keys: tuple[str, ...] = KEYS):
@@ -35,7 +39,15 @@ class StubLLM:
     ) -> list[str | None]:
         out: list[str | None] = []
         for p in prompts:
-            if "EXTRACT" in p:
+            if p.startswith("RERANK"):
+                # The candidate ids are the quoted strings after the last "IDs:".
+                ids = _QUOTED.findall(p.rsplit("IDs:", 1)[1])
+                ranking = [
+                    {"rank": i + 1, "asin": a, "evidence": "stub"}
+                    for i, a in enumerate(ids)
+                ]
+                out.append(json.dumps({"ranking": ranking}))
+            elif "EXTRACT" in p:
                 values = [
                     {
                         "feature_name": k,
@@ -52,6 +64,23 @@ class StubLLM:
                 parts = sorted({x.strip() for x in p.split(";") if x.strip()})
                 out.append("profile: " + "; ".join(parts))
         return out
+
+
+class StubClient:
+    """Stands in for an OpenAI client: `chat.completions.create` answers with `StubLLM`.
+
+    The request's last message is the prompt. This lets the offline run go through
+    the same adapter and write the same call log as a real run.
+    """
+
+    def __init__(self, stub: StubLLM | None = None):
+        self._stub = stub or StubLLM()
+        self.chat = SimpleNamespace(completions=self)
+
+    def create(self, *, messages: list[dict[str, str]], **_: Any) -> Any:
+        answer = self._stub.complete([messages[-1]["content"]])[0]
+        message = SimpleNamespace(content=answer)
+        return SimpleNamespace(choices=[SimpleNamespace(message=message)])
 
 
 class OracleEncoder:
