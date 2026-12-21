@@ -22,6 +22,17 @@ def rank_traits(
     if measure not in ("dot", "cosine"):
         raise ValueError(f"measure must be 'dot' or 'cosine', got {measure!r}")
     u = np.asarray(user_embedding, dtype=float)
+    scored = _score_traits(u, traits, measure)
+    scored.sort(key=lambda t: -t[1])  # stable: ties keep input order
+    return [trait_id for trait_id, _ in scored]
+
+
+def _score_traits(
+    u: np.ndarray,
+    traits: Sequence[tuple[str, Sequence[float]]],
+    measure: str,
+) -> list[tuple[str, float]]:
+    """Return (trait_id, similarity to `u`) pairs in input order."""
     scored = []
     for trait_id, emb in traits:
         v = np.asarray(emb, dtype=float)
@@ -29,5 +40,4 @@ def rank_traits(
         if measure == "cosine":
             sim /= float(np.linalg.norm(u) * np.linalg.norm(v))
         scored.append((trait_id, sim))
-    scored.sort(key=lambda t: -t[1])  # stable: ties keep input order
-    return [trait_id for trait_id, _ in scored]
+    return scored
