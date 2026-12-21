@@ -41,9 +41,12 @@ from typing import Any
 import pandas as pd
 
 from cairo_repro.data.dataset import split_interactions
+from cairo_repro.encoding.categorical import NUMERIC_FEATURES
 from cairo_repro.output.artifacts import write_artifacts, write_rerank_artifact
 from cairo_repro.output.events import EventLog
+from cairo_repro.output.index import write_index
 from cairo_repro.pipeline import (
+    CATEGORICAL_ORDER,
     PipelineConfig,
     PipelineResult,
     Templates,
@@ -111,7 +114,21 @@ def build_llms(args: argparse.Namespace) -> dict[str, object]:
     Extraction, aspects and reranking ask for JSON.
     """
     from cairo_repro.llm.adapter import OpenAIChat
+    from cairo_repro.llm.replay import ReplayChat
 
+    if args.llm == "replay":
+        # Role -> log stage. The log names the profile stage `user_profile`.
+        roles = {
+            "extraction": "extraction",
+            "aspect": "aspect",
+            "profile": "user_profile",
+            "rerank": "rerank",
+            "key_discovery": "key_discovery",
+            "subjective": "subjective",
+        }
+        return {
+            role: ReplayChat(args.replay_log, stage) for role, stage in roles.items()
+        }
     if args.llm == "stub":
         client, model, budget = StubClient(), "stub", None
     else:
@@ -285,7 +302,22 @@ def _build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--min-interactions", type=int, default=3)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--out", type=Path, required=True)
-    ap.add_argument("--llm", choices=["stub", "openai"], default="stub")
+    ap.add_argument(
+        "--llm",
+        choices=["stub", "openai", "replay"],
+        default="stub",
+        help="replay answers from --replay-log without calling any API",
+    )
+    ap.add_argument(
+        "--replay-log",
+        type=Path,
+        help="llm_calls.jsonl of an earlier run (with --llm replay)",
+    )
+    ap.add_argument(
+        "--save-index",
+        type=Path,
+        help="write the offline index (model, encoded items, traits, candidates) here",
+    )
     ap.add_argument(
         "--embedder",
         choices=["stub", "bge"],
@@ -320,11 +352,13 @@ def _build_parser() -> argparse.ArgumentParser:
 
 def main() -> None:
     args = _build_parser().parse_args()
-    if args.prompts_dir and args.llm != "openai":
-        sys.exit("--prompts-dir needs --llm openai: the stub matches its own templates")
+    if args.prompts_dir and args.llm == "stub":
+        sys.exit("--prompts-dir needs --llm openai or replay (the stub has its own)")
     if args.discover:
-        if args.llm != "openai" or args.prompts_dir is None:
-            sys.exit("--discover needs --llm openai and --prompts-dir")
+        if args.llm not in ("openai", "replay") or args.prompts_dir is None:
+            sys.exit("--discover needs --llm openai (or replay) and --prompts-dir")
+    if (args.llm == "replay") != (args.replay_log is not None):
+        sys.exit("--llm replay needs --replay-log, and only replay takes it")
     templates = load_templates(args.prompts_dir)
     llms = build_llms(args)  # checks the key before the slow file passes
 
@@ -429,6 +463,43 @@ def main() -> None:
         events=events,
     )
     rerank_path = write_rerank_artifact(rerank, args.out)
+    if args.save_index:
+        vec_dim = len(result.user_profiles["embedding"].iloc[0])
+        index_path = write_index(
+            args.save_index,
+            model=result.model,
+            model_args={
+                "num_vec": len(result.vector_names),
+                "vector_input_dim": vec_dim,
+                "embed_dim": config.embed_dim,
+                "mlp_dims": list(config.mlp_dims),
+                "k": config.k,
+                "dropout": config.dropout,
+                "controller": True,
+                "categorical_field_dims": list(result.categorical_dims),
+            },
+            items=result.items,
+            user_profiles=result.user_profiles,
+            numeric_names=list(NUMERIC_FEATURES),
+            categorical_order=list(CATEGORICAL_ORDER),
+            vector_names=result.vector_names,
+            objectives=result.objectives,
+            subjectives=result.subjective,
+            inputs=rerank_inputs,
+            samples=samples,
+            gold=gold,
+            run_info={
+                "run_id": args.run_id,
+                "seed": args.seed,
+                "category": args.category,
+                "users": args.users,
+                "llm": args.llm,
+                "embedder": args.embedder,
+                "discover": args.discover,
+                "keys": list(config.keys),
+            },
+        )
+        print(f"offline index: {index_path}")
     statuses = Counter(row["status"] for row in rerank.rows)
     print(
         f"rerank: {len(samples)} users ranked, {skipped} skipped (too few "
