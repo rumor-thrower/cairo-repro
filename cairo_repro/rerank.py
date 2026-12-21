@@ -208,6 +208,23 @@ def build_rerank_prompt(
     `template` must already have its `{dataset_domain}` filled in. `rng` is needed
     only for the `random` ablations; it is consumed in the official order.
     """
+    parts = rerank_parts(sample, inputs, options, rng)
+    prompt = fill_rerank_template(template, parts, user_profile_text)
+    titles = {a: _title(inputs, a) for a in sample.candidates}
+    return prompt, titles
+
+
+def rerank_parts(
+    sample: RerankSample,
+    inputs: RerankInputs,
+    options: PromptOptions = PromptOptions(),
+    rng: random.Random | None = None,
+) -> dict[str, str]:
+    """The filled-in blocks of one prompt: `history`, `candidates`, `asin_list`.
+
+    Random ablations draw from `rng` here, so call this once per sample; calling
+    it again would consume the draws twice.
+    """
     history = list(sample.history)[-inputs.max_history_len :]
     candidates = list(sample.candidates)
     user = sample.user_id
@@ -228,18 +245,21 @@ def build_rerank_prompt(
     history_blocks = blocks(history)
     candidate_blocks = blocks(candidates)
     asin_list = "[" + ",\n".join(f'"{a}"' for a in candidates) + "]"
-
-    kwargs = {
+    return {
         "history": history_blocks,
         "candidates": candidate_blocks,
         "asin_list": asin_list,
     }
+
+
+def fill_rerank_template(
+    template: str, parts: Mapping[str, str], user_profile_text: str | None = None
+) -> str:
+    """Put the blocks from `rerank_parts` into the template. No randomness here."""
+    kwargs = dict(parts)
     if user_profile_text is not None:
         kwargs["user_profile"] = user_profile_text
-    prompt = template.format(**kwargs)
-
-    titles = {a: _title(inputs, a) for a in candidates}
-    return prompt, titles
+    return template.format(**kwargs)
 
 
 def parse_ranking(raw: str, candidates: Sequence[str]) -> list[str]:
