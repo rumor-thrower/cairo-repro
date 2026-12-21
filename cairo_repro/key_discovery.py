@@ -74,9 +74,9 @@ def candidate_prompts(
     labels = np.asarray(labels)
     prompts: list[str] = []
     keys: list[tuple[int, int]] = []
-    for cluster in np.unique(labels):
-        members = np.where(labels == cluster)[0]
-        n_chunks = int(np.ceil(len(members) / max_chunk_size))
+
+    def add_chunk_prompts(cluster: int, members: np.ndarray, n_chunks: int) -> None:
+        """Append one prompt and one key per chunk of a cluster's members."""
         for chunk_idx, chunk in enumerate(np.array_split(members, n_chunks)):
             metadata = [descriptions[i][:DESCRIPTION_LIMIT] for i in chunk]
             prompts.append(
@@ -86,7 +86,12 @@ def candidate_prompts(
                     metadata=metadata,
                 )
             )
-            keys.append((int(cluster), chunk_idx))
+            keys.append((cluster, chunk_idx))
+
+    for cluster in np.unique(labels):
+        members = np.where(labels == cluster)[0]
+        n_chunks = int(np.ceil(len(members) / max_chunk_size))
+        add_chunk_prompts(int(cluster), members, n_chunks)
     return prompts, keys
 
 
