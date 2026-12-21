@@ -140,6 +140,17 @@ def _segment(name: str, source: str, text: str | None) -> dict[str, Any]:
     return {"name": name, "source": source, "text": text}
 
 
+def _base_segments(config: PipelineConfig, stage: str) -> list[dict[str, Any]]:
+    """Segments every prompt of a stage shares: its template and the domain.
+
+    `stage` names a field of `Templates` (`extraction`, `aspect`, `user_profile`).
+    """
+    return [
+        _segment("template", f"config.templates.{stage}", None),
+        _segment("dataset_domain", "config.dataset_domain", config.dataset_domain),
+    ]
+
+
 def extract_objectives(
     meta_rows: Sequence[dict[str, Any]],
     config: PipelineConfig,
@@ -173,10 +184,7 @@ def extract_objectives(
         {
             "parent_asin": m["parent_asin"],
             "segments": [
-                _segment("template", "config.templates.extraction", None),
-                _segment(
-                    "dataset_domain", "config.dataset_domain", config.dataset_domain
-                ),
+                *_base_segments(config, "extraction"),
                 _segment("item_description", f"metadata:{m['parent_asin']}", d),
                 _segment("features", "config.keys", features),
             ],
@@ -216,10 +224,7 @@ def profile_users(
             "user_id": r.user_id,
             "parent_asin": r.parent_asin,
             "segments": [
-                _segment("template", "config.templates.aspect", None),
-                _segment(
-                    "dataset_domain", "config.dataset_domain", config.dataset_domain
-                ),
+                *_base_segments(config, "aspect"),
                 _segment(
                     "review",
                     f"reviews[{i}]",
@@ -251,10 +256,7 @@ def profile_users(
             {
                 "user_id": u,
                 "segments": [
-                    _segment("template", "config.templates.user_profile", None),
-                    _segment(
-                        "dataset_domain", "config.dataset_domain", config.dataset_domain
-                    ),
+                    *_base_segments(config, "user_profile"),
                     _segment(
                         "review_extractions",
                         f"aspect answers of user {u}",
