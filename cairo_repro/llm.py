@@ -37,6 +37,8 @@ class OpenAIChat:
         max_workers: int = 1,
         store: bool = False,
         call_log: Path | None = None,
+        stage: str | None = None,
+        run_id: str | None = None,
     ):
         if max_workers < 1:
             raise ValueError("max_workers must be at least 1")
@@ -52,6 +54,10 @@ class OpenAIChat:
         # every call to a local JSONL file, for `tail -f`.
         self.store = store
         self.call_log = call_log
+        # `stage` names the pipeline stage (e.g. "extraction") and `run_id` the run,
+        # so each log line can be traced back to them. Both are optional.
+        self.stage = stage
+        self.run_id = run_id
         self._log_lock = threading.Lock()
 
     def complete(self, prompts: list[str]) -> list[str | None]:
@@ -103,6 +109,8 @@ class OpenAIChat:
         if self.call_log is None:
             return
         record = {
+            "run_id": self.run_id,
+            "stage": self.stage,
             "time": time.strftime("%Y-%m-%dT%H:%M:%S"),
             "seconds": round(seconds, 2),
             "model": self.model,

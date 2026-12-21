@@ -132,3 +132,26 @@ def test_call_log_records_each_call_including_failures(tmp_path):
     assert [r["prompt"] for r in rows] == ["p1", "p2"]
     assert rows[0]["answer"] == "ok" and rows[0]["error"] is None
     assert rows[1]["answer"] is None and "boom" in rows[1]["error"]
+
+
+def test_call_log_tags_each_line_with_stage_and_run(tmp_path):
+    import json
+
+    client, _ = _client(["ok"])
+    log = tmp_path / "calls.jsonl"
+    OpenAIChat(client, call_log=log, stage="extraction", run_id="run-1").complete(
+        ["p1"]
+    )
+    row = json.loads(log.read_text())
+    assert row["stage"] == "extraction"
+    assert row["run_id"] == "run-1"
+
+
+def test_call_log_tags_are_null_when_not_given(tmp_path):
+    import json
+
+    client, _ = _client(["ok"])
+    log = tmp_path / "calls.jsonl"
+    OpenAIChat(client, call_log=log).complete(["p1"])
+    row = json.loads(log.read_text())
+    assert row["stage"] is None and row["run_id"] is None

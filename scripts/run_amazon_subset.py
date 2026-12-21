@@ -25,6 +25,7 @@ import json
 import os
 import random
 import sys
+import time
 from collections import Counter
 from pathlib import Path
 
@@ -87,14 +88,23 @@ def build_llms(args: argparse.Namespace) -> dict[str, object]:
     client = OpenAI()
     log = args.out / "llm_calls.jsonl"
     budget = Budget(args.max_llm_calls)
-    common = dict(model=args.openai_model, store=args.store_openai_logs, call_log=log)
+    common = dict(
+        model=args.openai_model,
+        store=args.store_openai_logs,
+        call_log=log,
+        run_id=args.run_id,
+    )
     return {
         "budget": budget,
         "extraction": CappedChat(
-            OpenAIChat(client, json_object=True, **common), budget
+            OpenAIChat(client, json_object=True, stage="extraction", **common), budget
         ),
-        "aspect": CappedChat(OpenAIChat(client, json_object=True, **common), budget),
-        "profile": CappedChat(OpenAIChat(client, json_object=False, **common), budget),
+        "aspect": CappedChat(
+            OpenAIChat(client, json_object=True, stage="aspect", **common), budget
+        ),
+        "profile": CappedChat(
+            OpenAIChat(client, json_object=False, stage="profile", **common), budget
+        ),
     }
 
 
@@ -143,6 +153,11 @@ def main() -> None:
         "--store-openai-logs",
         action="store_true",
         help="keep requests in OpenAI dashboard logs (OpenAI stores the prompts)",
+    )
+    ap.add_argument(
+        "--run-id",
+        default=time.strftime("%Y%m%dT%H%M%S"),
+        help="tag written to every LLM log line (default: start time)",
     )
     args = ap.parse_args()
     if args.prompts_dir and args.llm != "openai":
