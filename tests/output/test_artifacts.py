@@ -2,11 +2,10 @@
 
 import json
 
-from test_pipeline import _config, _synthetic
-
 from cairo_repro.output.artifacts import write_artifacts
 from cairo_repro.pipeline import run_profiler
 from cairo_repro.testing.stubs import HashEncoder, StubLLM
+from tests.pipeline.test_pipeline import _config, _synthetic
 
 
 def _lines(path):
@@ -39,7 +38,7 @@ def test_artifacts_cover_every_item_review_and_user(tmp_path):
 
 
 def test_subjective_traits_are_written_without_embeddings(tmp_path):
-    from test_pipeline import SUBJECTIVE_TEMPLATES, _JsonProfiles
+    from tests.pipeline.test_pipeline import SUBJECTIVE_TEMPLATES, _JsonProfiles
 
     interactions, meta, reviews = _synthetic()
     result = run_profiler(

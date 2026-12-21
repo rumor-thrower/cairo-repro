@@ -5,8 +5,6 @@ prompt builder that breaks the offsets fails here.
 """
 
 import pytest
-from test_pipeline import _config, _synthetic
-from test_rerank_stage import GOLD, RERANK, _inputs, _samples
 
 from cairo_repro.llm.prompt_spans import fill_with_spans
 from cairo_repro.pipeline import (
@@ -18,6 +16,8 @@ from cairo_repro.pipeline import (
     run_rerank,
 )
 from cairo_repro.testing.stubs import HashEncoder, StubLLM
+from tests.pipeline.test_pipeline import _config, _synthetic
+from tests.pipeline.test_rerank_stage import GOLD, RERANK, _inputs, _samples
 
 
 class Recording:

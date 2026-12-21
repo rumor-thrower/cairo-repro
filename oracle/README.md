@@ -56,11 +56,11 @@ encoder = BGEM3Embedder()  # use_fp16=False; pass True on CUDA like the official
 vecs = encoder.encode(["text"], batch_size=24, max_length=2048)["dense_vecs"]
 ```
 
-`tests/test_bge_embedder.py` skips in the package environment. Run it in the
+`tests/encoding/test_bge_embedder.py` skips in the package environment. Run it in the
 oracle environment, which has `FlagEmbedding`:
 
 ```bash
-HF_HUB_OFFLINE=1 /path/to/oracle_venv/bin/python -m pytest -s -p no:cacheprovider tests/test_bge_embedder.py
+HF_HUB_OFFLINE=1 /path/to/oracle_venv/bin/python -m pytest -s -p no:cacheprovider tests/encoding/test_bge_embedder.py
 ```
 
 To regenerate only `bge_dense.npz`, call `write_bge_embeddings` alone and add
