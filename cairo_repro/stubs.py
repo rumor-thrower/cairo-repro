@@ -26,7 +26,7 @@ class StubLLM:
     def __init__(self, keys: tuple[str, ...] = KEYS):
         self.keys = keys
 
-    def complete(self, prompts: list[str]) -> list[str | None]:
+    def complete(self, prompts: list[str], metas=None) -> list[str | None]:
         out: list[str | None] = []
         for p in prompts:
             if "EXTRACT" in p:

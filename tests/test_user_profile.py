@@ -45,7 +45,7 @@ def test_collect_and_rows_match_official(oracle, encode):
     replies = iter(r["user_profile"] for r in oracle["records"])
     texts = collect_profiles(
         _prompts(oracle),
-        lambda chunk: [next(replies) for _ in chunk],
+        lambda chunk, _metas: [next(replies) for _ in chunk],
         oracle["chunk_size"],
     )
     rows = profile_rows(list(_grouped(oracle)), texts, encode)
@@ -59,7 +59,7 @@ def test_missing_aspect_raises():
 
 def test_wrong_answer_count_raises():
     with pytest.raises(ValueError):
-        collect_profiles(["a", "b"], lambda chunk: ["only one"], 2)
+        collect_profiles(["a", "b"], lambda chunk, _metas: ["only one"], 2)
 
 
 def test_official_raises_on_missing_aspect_and_port_raises_too(oracle):

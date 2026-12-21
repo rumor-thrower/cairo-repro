@@ -68,7 +68,9 @@ CATEGORICAL_ORDER = ("user_id", "parent_asin", *NUMERIC_FEATURES)
 class ChatModel(Protocol):
     """Batch of prompts in, one answer per prompt out (None = failed call)."""
 
-    def complete(self, prompts: list[str]) -> list[str | None]: ...
+    def complete(
+        self, prompts: list[str], metas: Sequence[dict[str, Any] | None] | None = None
+    ) -> list[str | None]: ...
 
 
 @dataclass(frozen=True)
@@ -157,9 +159,10 @@ def extract_objectives(
         )
         for m in meta_rows
     ]
+    metas = [{"parent_asin": m["parent_asin"]} for m in meta_rows]
     answers: list[str | None] = []
     for sl in chunk_slices(len(prompts), config.chunk_size):
-        answers.extend(llm.complete(prompts[sl]))
+        answers.extend(llm.complete(prompts[sl], metas[sl]))
     extractions = []
     for meta, answer in zip(meta_rows, answers, strict=True):
         parsed = parse_key_values(answer, meta["parent_asin"])
@@ -184,11 +187,18 @@ def profile_users(
         review_prompt(config.templates.aspect, config.dataset_domain, r.title, r.text)
         for r in reviews.itertuples(index=False)
     ]
+    aspect_metas = [
+        {"review_index": i, "user_id": u, "parent_asin": a}
+        for i, (u, a) in enumerate(
+            zip(reviews["user_id"], reviews["parent_asin"], strict=True)
+        )
+    ]
     aspects = collect_aspects(
         list(range(len(prompts))),
         prompts,
         _complete_or_empty(llm),
         config.chunk_size,
+        metas=aspect_metas,
     )
     joined = group_extractions(list(enumerate(reviews["user_id"].tolist())), aspects)
     users = list(joined)
@@ -201,6 +211,7 @@ def profile_users(
         ],
         _complete_or_empty(profile_llm or llm),
         config.chunk_size,
+        metas=[{"user_id": u} for u in users],
     )
     rows = profile_rows(
         users,
@@ -210,9 +221,11 @@ def profile_users(
     return pd.DataFrame(rows)
 
 
-def _complete_or_empty(llm: ChatModel) -> Callable[[list[str]], list[str]]:
+def _complete_or_empty(
+    llm: ChatModel,
+) -> Callable[[list[str], list[dict[str, Any]]], list[str]]:
     """Batch call where a failed (None) answer becomes an empty string."""
-    return lambda batch: [a or "" for a in llm.complete(batch)]
+    return lambda batch, metas: [a or "" for a in llm.complete(batch, metas)]
 
 
 def encode_items(

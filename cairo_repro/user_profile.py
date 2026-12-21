@@ -8,6 +8,7 @@ which are passed in.
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
+from typing import Any
 
 from cairo_repro.chunking import chunk_slices
 
@@ -39,17 +40,21 @@ def user_profile_prompt(template: str, dataset_domain: str, extractions: str) ->
 
 def collect_profiles(
     prompts: Sequence[str],
-    ask: Callable[[list[str]], list[str]],
+    ask: Callable[[list[str], list[dict[str, Any]]], list[str]],
     chunk_size: int,
+    metas: Sequence[dict[str, Any]] | None = None,
 ) -> list[str]:
     """Ask in chunks and return the texts in prompt order.
 
-    Raises ValueError if the answers do not match the prompts in number, since
-    the official code fails when it assigns the column.
+    `metas[i]` describes prompt `i` and is passed to `ask` with it. Raises
+    ValueError if the answers do not match the prompts in number, since the
+    official code fails when it assigns the column.
     """
+    if metas is None:
+        metas = [{} for _ in prompts]
     texts: list[str] = []
     for sl in chunk_slices(len(prompts), chunk_size):
-        texts.extend(ask(list(prompts[sl])))
+        texts.extend(ask(list(prompts[sl]), list(metas[sl])))
     if len(texts) != len(prompts):
         raise ValueError(f"{len(texts)} answers for {len(prompts)} prompts")
     return texts

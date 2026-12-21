@@ -57,7 +57,7 @@ class CappedChat:
         self.inner = inner
         self.budget = budget
 
-    def complete(self, prompts: list[str]) -> list[str | None]:
+    def complete(self, prompts: list[str], metas=None) -> list[str | None]:
         b = self.budget
         if b.sent + len(prompts) > b.cap:
             raise RuntimeError(
@@ -65,7 +65,7 @@ class CappedChat:
                 f"would exceed --max-llm-calls={b.cap}"
             )
         b.sent += len(prompts)
-        return self.inner.complete(prompts)
+        return self.inner.complete(prompts, metas)
 
 
 def build_llms(args: argparse.Namespace) -> dict[str, object]:

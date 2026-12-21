@@ -114,9 +114,9 @@ class Recorder:
         self.inner = StubLLM()
         self.prompts = []
 
-    def complete(self, prompts):
+    def complete(self, prompts, metas=None):
         self.prompts.extend(prompts)
-        return self.inner.complete(prompts)
+        return self.inner.complete(prompts, metas)
 
 
 def test_each_stage_uses_its_own_llm_and_features_are_objects():

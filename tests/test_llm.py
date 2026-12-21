@@ -155,3 +155,22 @@ def test_call_log_tags_are_null_when_not_given(tmp_path):
     OpenAIChat(client, call_log=log).complete(["p1"])
     row = json.loads(log.read_text())
     assert row["stage"] is None and row["run_id"] is None
+
+
+def test_meta_is_logged_per_prompt_and_not_sent(tmp_path):
+    import json
+
+    client, fake = _client(["a", "b"])
+    log = tmp_path / "calls.jsonl"
+    OpenAIChat(client, call_log=log).complete(
+        ["p1", "p2"], [{"parent_asin": "B01"}, {"parent_asin": "B02"}]
+    )
+    rows = [json.loads(line) for line in log.read_text().splitlines()]
+    assert [r["meta"] for r in rows] == [{"parent_asin": "B01"}, {"parent_asin": "B02"}]
+    assert all("parent_asin" not in str(c["messages"]) for c in fake.calls)
+
+
+def test_meta_count_must_match_prompts():
+    client, _ = _client([])
+    with pytest.raises(ValueError):
+        OpenAIChat(client).complete(["p1", "p2"], [{"x": 1}])

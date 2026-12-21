@@ -1,6 +1,6 @@
 """Adapter from an OpenAI-style chat client to the pipeline's `ChatModel`.
 
-The pipeline calls `complete(prompts)` and expects one answer per prompt, or
+The pipeline calls `complete(prompts, metas)` and expects one answer per prompt, or
 None for a failed call. By default this adapter sends one request per prompt,
 in order, the way the official `ask_prompts_sequential` does, with the same
 defaults (`gpt-4o-mini`, temperature 1.0, 6000 max tokens). `max_workers` > 1
@@ -19,6 +19,7 @@ import json
 import threading
 import time
 import warnings
+from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
@@ -60,23 +61,35 @@ class OpenAIChat:
         self.run_id = run_id
         self._log_lock = threading.Lock()
 
-    def complete(self, prompts: list[str]) -> list[str | None]:
+    def complete(
+        self,
+        prompts: list[str],
+        metas: Sequence[dict[str, Any] | None] | None = None,
+    ) -> list[str | None]:
         """One answer per prompt, in prompt order.
+
+        `metas[i]` describes prompt `i` (e.g. its item key) and goes into that
+        call's log line; it is not sent to the model. Without `metas`, the log
+        has `meta: null`.
 
         With `max_workers` > 1 the requests run on a thread pool. `map` keeps
         the order of the answers, so the caller sees the same list either way.
         """
+        if metas is None:
+            metas = [None] * len(prompts)
+        if len(metas) != len(prompts):
+            raise ValueError(f"{len(metas)} metas for {len(prompts)} prompts")
         if self.max_workers == 1 or len(prompts) <= 1:
-            out = [self._ask(p) for p in prompts]
+            out = [self._ask(p, m) for p, m in zip(prompts, metas, strict=True)]
         else:
             with ThreadPoolExecutor(max_workers=self.max_workers) as pool:
-                out = list(pool.map(self._ask, prompts))
+                out = list(pool.map(self._ask, prompts, metas))
         failed = sum(answer is None for answer in out)
         if failed:
             warnings.warn(f"{failed} of {len(prompts)} LLM calls failed")
         return out
 
-    def _ask(self, prompt: str) -> str | None:
+    def _ask(self, prompt: str, meta: dict[str, Any] | None = None) -> str | None:
         messages = []
         if self.system_message:
             messages.append({"role": "system", "content": self.system_message})
@@ -100,11 +113,16 @@ class OpenAIChat:
         except Exception as exc:  # the SDK raises several error types
             error = str(exc)
             warnings.warn(f"LLM call failed: {exc}")
-        self._log(prompt, answer, error, time.time() - started)
+        self._log(prompt, answer, error, time.time() - started, meta)
         return answer
 
     def _log(
-        self, prompt: str, answer: str | None, error: str | None, seconds: float
+        self,
+        prompt: str,
+        answer: str | None,
+        error: str | None,
+        seconds: float,
+        meta: dict[str, Any] | None,
     ) -> None:
         if self.call_log is None:
             return
@@ -117,6 +135,7 @@ class OpenAIChat:
             "prompt": prompt,
             "answer": answer,
             "error": error,
+            "meta": meta,
         }
         line = json.dumps(record, ensure_ascii=False) + "\n"
         with self._log_lock, self.call_log.open("a") as f:

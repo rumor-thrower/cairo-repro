@@ -40,7 +40,7 @@ def test_collect_matches_official_including_short_answer(oracle):
     got = collect_aspects(
         list(range(len(prompts))),
         prompts,
-        lambda chunk: next(replies),
+        lambda chunk, _metas: next(replies),
         oracle["chunk_size"],
     )
     assert sorted(got.items()) == sorted((k, v) for k, v in oracle["answers"])
@@ -48,7 +48,7 @@ def test_collect_matches_official_including_short_answer(oracle):
 
 def test_short_answer_drops_the_review_without_error():
     got = collect_aspects(
-        [0, 1, 2], ["a", "b", "c"], lambda chunk: ["x"][: len(chunk)], 2
+        [0, 1, 2], ["a", "b", "c"], lambda chunk, _metas: ["x"][: len(chunk)], 2
     )
     assert got == {0: "x", 2: "x"}
 
@@ -67,4 +67,4 @@ def test_review_prompt_escapes_non_ascii():
 
 def test_mismatched_lengths_raise():
     with pytest.raises(ValueError):
-        collect_aspects([0], ["a", "b"], lambda c: c, 2)
+        collect_aspects([0], ["a", "b"], lambda c, _m: c, 2)
