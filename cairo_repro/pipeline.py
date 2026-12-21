@@ -293,6 +293,28 @@ def extract_objectives(
     return objective_table(extractions, meta_rows)
 
 
+def _aspect_meta(
+    config: PipelineConfig,
+    review_index: int,
+    review: Any,
+    prompt: str,
+    spans: Mapping[str, Span],
+) -> dict[str, Any]:
+    """Meta of one review's aspect call: its review ids and its prompt's segments.
+
+    `review` is an `itertuples` row carrying `user_id` and `parent_asin`.
+    """
+    return {
+        "review_index": review_index,
+        "user_id": review.user_id,
+        "parent_asin": review.parent_asin,
+        "segments": [
+            *_base_segments(config, "aspect", prompt, spans),
+            *_recorded(prompt, spans, [("review", f"reviews[{review_index}]")]),
+        ],
+    }
+
+
 def extract_review_aspects(
     reviews: pd.DataFrame,
     config: PipelineConfig,
@@ -309,15 +331,7 @@ def extract_review_aspects(
     ]
     prompts = [prompt for prompt, _ in aspect_rendered]
     aspect_metas = [
-        {
-            "review_index": i,
-            "user_id": r.user_id,
-            "parent_asin": r.parent_asin,
-            "segments": [
-                *_base_segments(config, "aspect", prompt, spans),
-                *_recorded(prompt, spans, [("review", f"reviews[{i}]")]),
-            ],
-        }
+        _aspect_meta(config, i, r, prompt, spans)
         for i, (r, (prompt, spans)) in enumerate(
             zip(review_rows, aspect_rendered, strict=True)
         )
