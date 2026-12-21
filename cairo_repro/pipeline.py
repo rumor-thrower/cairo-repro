@@ -8,9 +8,11 @@ Stages, in order:
   5. model inputs, AdaFS training (pretrain, then search) and test (`train.py`)
   6. feature selection for the test pairs (`selection.py`)
 
-Not ported, so they come in as inputs: the objective key list (official key
-discovery and clustering need BGE-M3 and LLM calls) and the subjective traits.
-The LLM and the embedder are injected, so nothing here calls a network.
+Keys come from `config.keys`. They are either given, or discovered with
+`key_discovery.py` and applied with `config_with_keys`. Subjective traits come
+from `item_profile.py` (`profile_items`) when `config.templates.subjective` is set.
+The LLM and the embedder are injected, so nothing here calls a network. Clustering
+for key discovery takes embeddings from the caller (BGE-M3 in the official code).
 
 Deviations from the official code, all recorded in the design doc:
   * The final test uses the last-epoch model, as the official code does. No
@@ -26,7 +28,7 @@ import json
 import random
 import warnings
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Protocol
 
 import numpy as np
@@ -51,6 +53,7 @@ from cairo_repro.extraction import (
     subjective_rows,
 )
 from cairo_repro.item_profile import build_item_prompts, parse_item_profiles
+from cairo_repro.key_discovery import key_descriptions, key_names, normalize_keys
 from cairo_repro.model_inputs import entity_tables, gather_rows, row_positions
 from cairo_repro.selection import select_objectives
 from cairo_repro.text_features import (
@@ -118,6 +121,8 @@ class PipelineResult:
     categorical_dims: list[int]
     vector_names: list[str]
     history: list[dict[str, float]] = field(default_factory=list)
+    # Subjective trait rows (`subjective_rows`); empty if no subjective template.
+    subjective: list[dict[str, Any]] = field(default_factory=list)
 
     @property
     def auc(self) -> float:
@@ -406,6 +411,20 @@ def fit_schedule(
     return history
 
 
+def config_with_keys(config: PipelineConfig, final_answer: str) -> PipelineConfig:
+    """Config whose keys and descriptions come from a key discovery answer.
+
+    `final_answer` is the string from `discover_keys`. Its names replace
+    `config.keys` and its descriptions replace `config.key_descriptions`.
+    """
+    obj = normalize_keys(final_answer)
+    return replace(
+        config,
+        keys=key_names(obj),
+        key_descriptions=key_descriptions(obj),
+    )
+
+
 def run_profiler(
     interactions: pd.DataFrame,
     item_meta: Sequence[dict[str, Any]],
@@ -417,12 +436,14 @@ def run_profiler(
     extraction_llm: ChatModel | None = None,
     aspect_llm: ChatModel | None = None,
     profile_llm: ChatModel | None = None,
+    subjective_llm: ChatModel | None = None,
 ) -> PipelineResult:
     """Run the profiler on one dataset.
 
     `interactions` needs `user_id`, `parent_asin` and `timestamp`. `llm` is the
     default for every LLM call; the per-stage arguments override it, so each
-    stage can use its own response format.
+    stage can use its own response format. Subjective traits are skipped when
+    `config.templates.subjective` is None.
     """
     torch.manual_seed(config.seed)
     known = {m["parent_asin"] for m in item_meta}
@@ -436,13 +457,25 @@ def run_profiler(
 
     objectives = extract_objectives(item_meta, config, extraction_llm or llm)
     items = encode_items(objectives, config.keys, encoder)
+    aspects = extract_review_aspects(reviews, config, aspect_llm or llm)
     user_profiles = profile_users(
         reviews,
         config,
         aspect_llm or llm,
         encoder,
         profile_llm=profile_llm,
+        aspects=aspects,
     )
+    subjective: list[dict[str, Any]] = []
+    if config.templates.subjective is not None:
+        subjective = profile_items(
+            reviews,
+            objectives,
+            config,
+            subjective_llm or llm,
+            encoder,
+            aspects=aspects,
+        )
     vector_names = ["user_profile", *config.keys, *TEXT_META_FEATURES]
     item_vector_names = vector_names[1:]
 
@@ -511,4 +544,5 @@ def run_profiler(
         categorical_dims=dims,
         vector_names=vector_names,
         history=history,
+        subjective=subjective,
     )

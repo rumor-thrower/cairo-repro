@@ -5,6 +5,7 @@ numbers. The official Video Games sample cannot be used here: only 3 of its 97
 review ASINs appear in its metadata file, so most interactions would be dropped.
 """
 
+import json
 import math
 
 import numpy as np
@@ -15,6 +16,7 @@ from cairo_repro.pipeline import (
     TEXT_META_FEATURES,
     PipelineConfig,
     Templates,
+    config_with_keys,
     extract_objectives,
     profile_users,
     run_profiler,
@@ -173,3 +175,68 @@ def test_aspect_and_profile_segments_point_at_review_and_user():
     assert [s["source"] for s in aspect if s["name"] == "review"] == ["reviews[0]"]
     profile = rec.metas[-1]["segments"]
     assert any(s["name"] == "review_extractions" for s in profile)
+
+
+class _JsonProfiles:
+    """Valid subjective answers: one profile per prompt, as the official schema asks."""
+
+    def complete(self, prompts, metas=None):
+        return [
+            json.dumps(
+                {
+                    "profiles": [
+                        {
+                            "ID": "P1",
+                            "Name": f"Trait {i}",
+                            "Description": "stub",
+                            "Evidence_Rationale": "stub",
+                        }
+                    ]
+                }
+            )
+            for i, _ in enumerate(prompts)
+        ]
+
+
+SUBJECTIVE_TEMPLATES = Templates(
+    extraction=TEMPLATES.extraction,
+    aspect=TEMPLATES.aspect,
+    user_profile=TEMPLATES.user_profile,
+    subjective="SUB {dataset_domain} {item_summary} {review_extractions}",
+)
+
+
+def test_config_with_keys_takes_names_and_descriptions_from_discovery(load_oracle):
+    oracle = load_oracle("key_discovery.json")
+    config = config_with_keys(_config(), oracle["final_answer"])
+    assert config.keys == tuple(
+        f["feature_name"] for f in oracle["features"]["features"]
+    )
+    assert config.key_descriptions[config.keys[0]] == "values of " + config.keys[0]
+
+
+def test_run_profiler_builds_subjective_rows_when_template_given():
+    interactions, meta, reviews = _synthetic()
+    config = _config(templates=SUBJECTIVE_TEMPLATES)
+    result = run_profiler(
+        interactions,
+        meta,
+        reviews,
+        config,
+        StubLLM(),
+        HashEncoder(),
+        subjective_llm=_JsonProfiles(),
+    )
+    assert result.subjective
+    assert {r["parent_asin"] for r in result.subjective} <= {
+        m["parent_asin"] for m in meta
+    }
+    assert all(len(r["embedding"]) == 8 for r in result.subjective)
+
+
+def test_run_profiler_skips_subjective_without_template():
+    interactions, meta, reviews = _synthetic()
+    result = run_profiler(
+        interactions, meta, reviews, _config(), StubLLM(), HashEncoder()
+    )
+    assert result.subjective == []
