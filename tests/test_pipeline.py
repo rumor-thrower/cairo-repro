@@ -15,6 +15,8 @@ from cairo_repro.pipeline import (
     TEXT_META_FEATURES,
     PipelineConfig,
     Templates,
+    extract_objectives,
+    profile_users,
     run_profiler,
 )
 from cairo_repro.stubs import HashEncoder, StubLLM
@@ -139,3 +141,47 @@ def test_each_stage_uses_its_own_llm_and_features_are_objects():
     assert prof.prompts and all(p.startswith("PROFILE") for p in prof.prompts)
     assert "'feature_description': 'the main color'" in ext.prompts[0]
     assert "'feature_description': 'material'" in ext.prompts[0]
+
+
+class MetaRecorder:
+    """Answers with a stub and keeps every prompt with its metas."""
+
+    def __init__(self):
+        self.inner = StubLLM()
+        self.prompts = []
+        self.metas = []
+
+    def complete(self, prompts, metas=None):
+        self.prompts.extend(prompts)
+        self.metas.extend(metas or [])
+        return self.inner.complete(prompts, metas)
+
+
+def _assert_segments_appear_in_prompts(prompts, metas):
+    assert len(prompts) == len(metas) > 0
+    for prompt, meta in zip(prompts, metas, strict=True):
+        for seg in meta["segments"]:
+            if seg["text"] is not None:
+                assert seg["text"] in prompt, seg["name"]
+
+
+def test_extraction_segments_are_the_inputs_of_each_prompt():
+    _, meta, _ = _synthetic()
+    rec = MetaRecorder()
+    extract_objectives(meta, _config(), rec)
+    _assert_segments_appear_in_prompts(rec.prompts, rec.metas)
+    names = [s["name"] for s in rec.metas[0]["segments"]]
+    assert names == ["template", "dataset_domain", "item_description", "features"]
+    item = rec.metas[0]["segments"][2]
+    assert item["source"] == f"metadata:{rec.metas[0]['parent_asin']}"
+
+
+def test_aspect_and_profile_segments_point_at_review_and_user():
+    _, _, reviews = _synthetic()
+    rec = MetaRecorder()
+    profile_users(reviews, _config(), rec, HashEncoder())
+    _assert_segments_appear_in_prompts(rec.prompts, rec.metas)
+    aspect = rec.metas[0]["segments"]
+    assert [s["source"] for s in aspect if s["name"] == "review"] == ["reviews[0]"]
+    profile = rec.metas[-1]["segments"]
+    assert any(s["name"] == "review_extractions" for s in profile)

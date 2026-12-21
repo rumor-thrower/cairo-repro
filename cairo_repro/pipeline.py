@@ -131,6 +131,15 @@ def item_description(meta: dict[str, Any]) -> str:
     )
 
 
+def _segment(name: str, source: str, text: str | None) -> dict[str, Any]:
+    """One part of a prompt: what it is, where it came from, and its text.
+
+    `text` is None for a part that is the same in every prompt (the template),
+    so the log stores it once per run instead of once per call.
+    """
+    return {"name": name, "source": source, "text": text}
+
+
 def extract_objectives(
     meta_rows: Sequence[dict[str, Any]],
     config: PipelineConfig,
@@ -150,16 +159,30 @@ def extract_objectives(
             for k in config.keys
         ]
     )
+    descriptions = [item_description(m) for m in meta_rows]
     prompts = [
         render_key_prompt(
             config.templates.extraction,
             config.dataset_domain,
-            item_description(m),
+            description,
             features,
         )
-        for m in meta_rows
+        for description in descriptions
     ]
-    metas = [{"parent_asin": m["parent_asin"]} for m in meta_rows]
+    metas = [
+        {
+            "parent_asin": m["parent_asin"],
+            "segments": [
+                _segment("template", "config.templates.extraction", None),
+                _segment(
+                    "dataset_domain", "config.dataset_domain", config.dataset_domain
+                ),
+                _segment("item_description", f"metadata:{m['parent_asin']}", d),
+                _segment("features", "config.keys", features),
+            ],
+        }
+        for m, d in zip(meta_rows, descriptions, strict=True)
+    ]
     answers: list[str | None] = []
     for sl in chunk_slices(len(prompts), config.chunk_size):
         answers.extend(llm.complete(prompts[sl], metas[sl]))
@@ -188,10 +211,23 @@ def profile_users(
         for r in reviews.itertuples(index=False)
     ]
     aspect_metas = [
-        {"review_index": i, "user_id": u, "parent_asin": a}
-        for i, (u, a) in enumerate(
-            zip(reviews["user_id"], reviews["parent_asin"], strict=True)
-        )
+        {
+            "review_index": i,
+            "user_id": r.user_id,
+            "parent_asin": r.parent_asin,
+            "segments": [
+                _segment("template", "config.templates.aspect", None),
+                _segment(
+                    "dataset_domain", "config.dataset_domain", config.dataset_domain
+                ),
+                _segment(
+                    "review",
+                    f"reviews[{i}]",
+                    json.dumps({"title": r.title, "text": r.text}),
+                ),
+            ],
+        }
+        for i, r in enumerate(reviews.itertuples(index=False))
     ]
     aspects = collect_aspects(
         list(range(len(prompts))),
@@ -211,7 +247,23 @@ def profile_users(
         ],
         _complete_or_empty(profile_llm or llm),
         config.chunk_size,
-        metas=[{"user_id": u} for u in users],
+        metas=[
+            {
+                "user_id": u,
+                "segments": [
+                    _segment("template", "config.templates.user_profile", None),
+                    _segment(
+                        "dataset_domain", "config.dataset_domain", config.dataset_domain
+                    ),
+                    _segment(
+                        "review_extractions",
+                        f"aspect answers of user {u}",
+                        joined[u],
+                    ),
+                ],
+            }
+            for u in users
+        ],
     )
     rows = profile_rows(
         users,
