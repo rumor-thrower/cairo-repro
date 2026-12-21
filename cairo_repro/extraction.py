@@ -128,15 +128,10 @@ def _is_nan(value: object) -> bool:
     return isinstance(value, float) and math.isnan(value)
 
 
-def subjective_rows(
+def _trait_rows(
     subjective_profiles: Sequence[Mapping[str, Any]],
-    embed: Callable[[list[str]], list[Sequence[float]]],
 ) -> list[dict[str, Any]]:
-    """One row per trait, with an embedding of "name: description".
-
-    `embed` maps texts to vectors (BGE-M3 in the official code). Keys follow the
-    official table: ID, name, description, evidence_rationale, embedding.
-    """
+    """Flatten per-item profile lists into one row per trait (no embedding yet)."""
     rows = []
     for item in subjective_profiles:
         for prof in item["profiles"]:
@@ -149,6 +144,19 @@ def subjective_rows(
                     "evidence_rationale": prof.get("Evidence_Rationale"),
                 }
             )
+    return rows
+
+
+def subjective_rows(
+    subjective_profiles: Sequence[Mapping[str, Any]],
+    embed: Callable[[list[str]], list[Sequence[float]]],
+) -> list[dict[str, Any]]:
+    """One row per trait, with an embedding of "name: description".
+
+    `embed` maps texts to vectors (BGE-M3 in the official code). Keys follow the
+    official table: ID, name, description, evidence_rationale, embedding.
+    """
+    rows = _trait_rows(subjective_profiles)
     vectors = embed([f"{r['name']}: {r['description']}" for r in rows])
     for row, vec in zip(rows, vectors, strict=True):
         row["embedding"] = [float(x) for x in vec]
