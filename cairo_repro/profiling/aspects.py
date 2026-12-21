@@ -11,8 +11,8 @@ import json
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
-from cairo_repro.chunking import chunk_slices
-from cairo_repro.prompt_spans import Span, fill_with_spans
+from cairo_repro.llm.chunking import chunk_slices
+from cairo_repro.llm.prompt_spans import Span, fill_with_spans
 
 
 def review_prompt(template: str, dataset_domain: str, title: str, text: str) -> str:

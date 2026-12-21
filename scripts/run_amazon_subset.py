@@ -40,11 +40,9 @@ from typing import Any
 
 import pandas as pd
 
-from cairo_repro.artifacts import write_artifacts, write_rerank_artifact
-from cairo_repro.bpr import fit_bpr, rerank_candidates
-from cairo_repro.dataset import split_interactions
-from cairo_repro.events import EventLog
-from cairo_repro.key_discovery import discover_keys
+from cairo_repro.data.dataset import split_interactions
+from cairo_repro.output.artifacts import write_artifacts, write_rerank_artifact
+from cairo_repro.output.events import EventLog
 from cairo_repro.pipeline import (
     PipelineConfig,
     PipelineResult,
@@ -54,13 +52,15 @@ from cairo_repro.pipeline import (
     run_profiler,
     run_rerank,
 )
-from cairo_repro.rerank import (
+from cairo_repro.profiling.key_discovery import discover_keys
+from cairo_repro.rerank.bpr import fit_bpr, rerank_candidates
+from cairo_repro.rerank.rerank import (
     Objectives,
     RerankInputs,
     RerankSample,
     subjectives_from_rows,
 )
-from cairo_repro.stubs import HashEncoder, StubClient
+from cairo_repro.testing.stubs import HashEncoder, StubClient
 
 # 19 negatives and the ground truth make 20 candidates, as the official prompt says.
 RERANK_NEGATIVES = 19
@@ -110,7 +110,7 @@ def build_llms(args: argparse.Namespace) -> dict[str, object]:
     the same lines as a real run. Only the real run is capped by `--max-llm-calls`.
     Extraction, aspects and reranking ask for JSON.
     """
-    from cairo_repro.llm import OpenAIChat
+    from cairo_repro.llm.adapter import OpenAIChat
 
     if args.llm == "stub":
         client, model, budget = StubClient(), "stub", None
@@ -395,7 +395,7 @@ def main() -> None:
 
     interactions = reviews[["user_id", "parent_asin", "timestamp"]]
     if args.embedder == "bge":
-        from cairo_repro.embedding import BGEM3Embedder
+        from cairo_repro.encoding.embedding import BGEM3Embedder
 
         encoder = BGEM3Embedder()
     else:

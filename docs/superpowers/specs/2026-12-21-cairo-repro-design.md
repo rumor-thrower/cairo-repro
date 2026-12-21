@@ -75,7 +75,7 @@ Amazon 리뷰/메타데이터 (jsonl)
 | D5 | LLM | 교체 가능한 클라이언트 인터페이스, 테스트는 가짜 응답 | 실험 보류 |
 | D6 | 지표 | 정답 하나 기준 nDCG@5,10, Recall@5,10 | 세션 계획 |
 | D7 | 데이터 분할 | leave-last-two-out (test: 마지막, valid: 그 앞) | 논문 5.1.1 |
-| D8 | 후보 음성 | BPR-MF top-50 미관측에서 19개 무작위 ★ (`cairo_repro/bpr.py`) | 공식 샘플 후보 규칙과 같음. BPR-MF 학습 하이퍼파라미터(`BPRConfig`)는 가정 |
+| D8 | 후보 음성 | BPR-MF top-50 미관측에서 19개 무작위 ★ (`cairo_repro/rerank/bpr.py`) | 공식 샘플 후보 규칙과 같음. BPR-MF 학습 하이퍼파라미터(`BPRConfig`)는 가정 |
 | D9 | ablation | `objective_ablation`, `subjective_ablation` 스위치 추가 | 논문 Table 5, 6 대응 (PDF 미확인, 추정) |
 | D10 | 프로파일러 | 공식 구조(카테고리 임베딩, 컨트롤러, top-4, MLP [64,16], 임베딩 16)를 따름 | 공식 코드 읽음 |
 

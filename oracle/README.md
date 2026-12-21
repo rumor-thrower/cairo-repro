@@ -50,7 +50,7 @@ weights and check the forward pass without the official code.
 It needs `pip install -r requirements-embed.txt` and the `BAAI/bge-m3` weights.
 
 ```python
-from cairo_repro.embedding import BGEM3Embedder
+from cairo_repro.encoding.embedding import BGEM3Embedder
 
 encoder = BGEM3Embedder()  # use_fp16=False; pass True on CUDA like the official code
 vecs = encoder.encode(["text"], batch_size=24, max_length=2048)["dense_vecs"]

@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 import torch
 
-from cairo_repro.adafs import AdaFSHard
+from cairo_repro.model.adafs import AdaFSHard
 
 
 @pytest.fixture(scope="module")

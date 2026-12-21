@@ -10,8 +10,8 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
-from cairo_repro.categorical import NUMERIC_FEATURES
-from cairo_repro.evaluation import EvalResult
+from cairo_repro.encoding.categorical import NUMERIC_FEATURES
+from cairo_repro.model.evaluation import EvalResult
 
 TEXT_META_FEATURES = ("main_category", "store")
 DESCRIPTION_FIELDS = ("title", "features", "description", "details")

@@ -43,10 +43,12 @@ from typing import Any
 import pandas as pd
 import torch
 
-from cairo_repro.categorical import NUMERIC_FEATURES
-from cairo_repro.events import EventLog
-from cairo_repro.key_discovery import key_descriptions, key_names, normalize_keys
-from cairo_repro.model_inputs import entity_tables
+from cairo_repro.encoding.categorical import NUMERIC_FEATURES
+from cairo_repro.encoding.model_inputs import entity_tables
+from cairo_repro.encoding.text_features import TextEncoder
+from cairo_repro.model.selection import select_objectives
+from cairo_repro.model.train import make_batches
+from cairo_repro.output.events import EventLog
 from cairo_repro.pipeline.call_meta import _segment
 from cairo_repro.pipeline.stage_encode import encode_items
 from cairo_repro.pipeline.stage_extract import extract_objectives, item_description
@@ -75,9 +77,11 @@ from cairo_repro.pipeline.types import (
     ProfileTrace,
     Templates,
 )
-from cairo_repro.selection import select_objectives
-from cairo_repro.text_features import TextEncoder
-from cairo_repro.train import make_batches
+from cairo_repro.profiling.key_discovery import (
+    key_descriptions,
+    key_names,
+    normalize_keys,
+)
 
 __all__ = [
     "CATEGORICAL_ORDER",

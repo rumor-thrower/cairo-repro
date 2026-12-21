@@ -6,19 +6,19 @@ import json
 from collections.abc import Sequence
 from typing import Any
 
-from cairo_repro.chunking import chunk_slices
-from cairo_repro.events import EventLog
-from cairo_repro.extraction import (
-    objective_table,
-    parse_key_values,
-    render_key_prompt_spans,
-)
+from cairo_repro.llm.chunking import chunk_slices
+from cairo_repro.output.events import EventLog
 from cairo_repro.pipeline.call_meta import _stage_segments
 from cairo_repro.pipeline.llm_calls import _answer_status
 from cairo_repro.pipeline.types import (
     DESCRIPTION_FIELDS,
     ChatModel,
     PipelineConfig,
+)
+from cairo_repro.profiling.extraction import (
+    objective_table,
+    parse_key_values,
+    render_key_prompt_spans,
 )
 
 

@@ -7,13 +7,13 @@ from typing import Any
 
 import pandas as pd
 
-from cairo_repro.categorical import NUMERIC_FEATURES, encode_numeric_feature
-from cairo_repro.pipeline.types import TEXT_META_FEATURES
-from cairo_repro.text_features import (
+from cairo_repro.encoding.categorical import NUMERIC_FEATURES, encode_numeric_feature
+from cairo_repro.encoding.text_features import (
     TextEncoder,
     encode_text_feature_list,
     null_text_embedding,
 )
+from cairo_repro.pipeline.types import TEXT_META_FEATURES
 
 
 def encode_items(

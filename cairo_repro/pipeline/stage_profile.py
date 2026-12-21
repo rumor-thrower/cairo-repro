@@ -11,10 +11,9 @@ from typing import Any
 
 import pandas as pd
 
-from cairo_repro.aspects import collect_aspects, review_prompt_spans
-from cairo_repro.events import EventLog
-from cairo_repro.extraction import subjective_rows
-from cairo_repro.item_profile import build_item_prompts, parse_item_profiles
+from cairo_repro.encoding.text_features import TextEncoder
+from cairo_repro.llm.prompt_spans import Span
+from cairo_repro.output.events import EventLog
 from cairo_repro.pipeline.call_meta import _segment, _stage_segments
 from cairo_repro.pipeline.llm_calls import _complete_or_empty
 from cairo_repro.pipeline.types import (
@@ -22,9 +21,10 @@ from cairo_repro.pipeline.types import (
     PipelineConfig,
     ProfileTrace,
 )
-from cairo_repro.prompt_spans import Span
-from cairo_repro.text_features import TextEncoder
-from cairo_repro.user_profile import (
+from cairo_repro.profiling.aspects import collect_aspects, review_prompt_spans
+from cairo_repro.profiling.extraction import subjective_rows
+from cairo_repro.profiling.item_profile import build_item_prompts, parse_item_profiles
+from cairo_repro.profiling.user_profile import (
     collect_profiles,
     group_extractions,
     profile_rows,

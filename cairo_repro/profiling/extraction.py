@@ -12,7 +12,7 @@ import math
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
-from cairo_repro.prompt_spans import Span, fill_with_spans
+from cairo_repro.llm.prompt_spans import Span, fill_with_spans
 
 NUMERIC_META = ("average_rating", "rating_number", "price")
 META_COLUMNS = (

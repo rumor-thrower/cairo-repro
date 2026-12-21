@@ -4,7 +4,7 @@ Ported from the official `profiler/AdaFS/model.py`. Module and attribute names m
 the official ones, so the official state dict loads with `strict=True`.
 Categorical features use one embedding table with per-field offsets. Vector features
 use one linear projection each. Features are concatenated in the order
-categorical, then vector. Training is in `cairo_repro.train`.
+categorical, then vector. Training is in `cairo_repro.model.train`.
 """
 
 from __future__ import annotations

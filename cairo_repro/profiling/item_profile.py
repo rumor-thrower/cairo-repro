@@ -26,7 +26,7 @@ import warnings
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from cairo_repro.user_profile import group_extractions
+from cairo_repro.profiling.user_profile import group_extractions
 
 
 def item_summary(objective_row: Mapping[str, Any]) -> str:

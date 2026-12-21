@@ -11,7 +11,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-from cairo_repro.events import EventLog
+from cairo_repro.output.events import EventLog
 from cairo_repro.pipeline.call_meta import _ids
 from cairo_repro.pipeline.types import ChatModel
 

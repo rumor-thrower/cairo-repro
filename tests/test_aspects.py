@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from cairo_repro.aspects import collect_aspects, restore_keys, review_prompt
+from cairo_repro.profiling.aspects import collect_aspects, restore_keys, review_prompt
 
 
 @pytest.fixture(scope="module")

@@ -16,7 +16,7 @@ import numpy.typing as npt
 import torch
 from torch import nn
 
-from cairo_repro.train import Batch, forward_batch
+from cairo_repro.model.train import Batch, forward_batch
 
 
 def roc_auc(y_true: npt.ArrayLike, y_score: npt.ArrayLike) -> float:

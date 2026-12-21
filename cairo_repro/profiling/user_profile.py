@@ -10,8 +10,8 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from typing import Any
 
-from cairo_repro.chunking import chunk_slices
-from cairo_repro.prompt_spans import Span, fill_with_spans
+from cairo_repro.llm.chunking import chunk_slices
+from cairo_repro.llm.prompt_spans import Span, fill_with_spans
 
 
 def group_extractions(

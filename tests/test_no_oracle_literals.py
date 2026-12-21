@@ -101,7 +101,7 @@ def test_oracle_literals_exist_to_check_against():
 def test_package_has_no_oracle_literals():
     strings, floats = oracle_literals()
     problems = []
-    for path in sorted(PACKAGE.glob("*.py")):
+    for path in sorted(PACKAGE.rglob("*.py")):
         for hit in find_literals(path.read_text(), strings, floats):
             problems.append(f"{path.relative_to(ROOT)} {hit}")
     assert not problems, "oracle values found in the package:\n" + "\n".join(problems)

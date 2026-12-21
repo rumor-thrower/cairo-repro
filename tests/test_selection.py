@@ -7,13 +7,13 @@ import pandas as pd
 import pytest
 import torch
 
-from cairo_repro.adafs import AdaFSHard
-from cairo_repro.selection import select_objectives
-from cairo_repro.stubs import OracleEncoder
-from cairo_repro.text_features import (
+from cairo_repro.encoding.text_features import (
     encode_text_feature_list,
     null_text_embedding,
 )
+from cairo_repro.model.adafs import AdaFSHard
+from cairo_repro.model.selection import select_objectives
+from cairo_repro.testing.stubs import OracleEncoder
 
 
 @pytest.fixture(scope="module")

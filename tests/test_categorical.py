@@ -3,7 +3,7 @@ import json
 import numpy as np
 import pytest
 
-from cairo_repro.categorical import (
+from cairo_repro.encoding.categorical import (
     convert_numeric_to_categorical,
     encode_numeric_feature,
 )

@@ -8,6 +8,7 @@ import pytest
 from test_pipeline import _config, _synthetic
 from test_rerank_stage import GOLD, RERANK, _inputs, _samples
 
+from cairo_repro.llm.prompt_spans import fill_with_spans
 from cairo_repro.pipeline import (
     PipelineConfig,
     Templates,
@@ -16,8 +17,7 @@ from cairo_repro.pipeline import (
     profile_users,
     run_rerank,
 )
-from cairo_repro.prompt_spans import fill_with_spans
-from cairo_repro.stubs import HashEncoder, StubLLM
+from cairo_repro.testing.stubs import HashEncoder, StubLLM
 
 
 class Recording:

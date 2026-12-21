@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from cairo_repro.extraction import (
+from cairo_repro.profiling.extraction import (
     objective_table,
     parse_key_values,
     render_key_prompt,

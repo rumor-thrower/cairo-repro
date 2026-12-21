@@ -11,14 +11,14 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from cairo_repro.extraction import subjective_rows
-from cairo_repro.item_profile import (
+from cairo_repro.pipeline import PipelineConfig, Templates, profile_items
+from cairo_repro.profiling.extraction import subjective_rows
+from cairo_repro.profiling.item_profile import (
     build_item_prompts,
     item_summary,
     parse_item_profiles,
 )
-from cairo_repro.pipeline import PipelineConfig, Templates, profile_items
-from cairo_repro.stubs import HashEncoder
+from cairo_repro.testing.stubs import HashEncoder
 
 
 @pytest.fixture(scope="module")

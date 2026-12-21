@@ -1,6 +1,6 @@
 import pytest
 
-from cairo_repro.metrics import compute_metrics, ndcg_at_k, recall_at_k
+from cairo_repro.model.metrics import compute_metrics, ndcg_at_k, recall_at_k
 
 
 @pytest.fixture(scope="module")

@@ -15,22 +15,22 @@ import numpy as np
 import pandas as pd
 import torch
 
-from cairo_repro.adafs import PRETRAIN, SEARCH, AdaFSHard
-from cairo_repro.dataset import (
+from cairo_repro.data.dataset import (
     add_negative_samples,
     id_maps,
     negative_pool,
     split_interactions,
 )
-from cairo_repro.evaluation import EvalResult, evaluate
-from cairo_repro.events import EventLog
-from cairo_repro.model_inputs import (
+from cairo_repro.encoding.model_inputs import (
     EntityTables,
     gather_rows,
     row_positions,
 )
+from cairo_repro.model.adafs import PRETRAIN, SEARCH, AdaFSHard
+from cairo_repro.model.evaluation import EvalResult, evaluate
+from cairo_repro.model.train import Batch, EarlyStopper, Trainer
+from cairo_repro.output.events import EventLog
 from cairo_repro.pipeline.types import CATEGORICAL_ORDER, PipelineConfig
-from cairo_repro.train import Batch, EarlyStopper, Trainer
 
 
 def build_splits(

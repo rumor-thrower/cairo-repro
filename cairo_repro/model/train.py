@@ -15,8 +15,8 @@ from typing import Any
 import torch
 from torch import nn
 
-from cairo_repro.adafs import PRETRAIN, SEARCH, AdaFSHard
-from cairo_repro.chunking import chunk_slices
+from cairo_repro.llm.chunking import chunk_slices
+from cairo_repro.model.adafs import PRETRAIN, SEARCH, AdaFSHard
 
 Batch = tuple[dict[str, torch.Tensor], torch.Tensor]
 

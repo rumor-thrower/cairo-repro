@@ -15,9 +15,9 @@ import random
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 
-from cairo_repro.extraction import strip_code_fences
-from cairo_repro.prompt_spans import Span, fill_with_spans
-from cairo_repro.subjective import rank_traits
+from cairo_repro.llm.prompt_spans import Span, fill_with_spans
+from cairo_repro.profiling.extraction import strip_code_fences
+from cairo_repro.profiling.subjective import rank_traits
 
 # Metadata fields the official code reads when an item has no objective row.
 META_FEATURES = ("price", "average_rating", "rating_number")

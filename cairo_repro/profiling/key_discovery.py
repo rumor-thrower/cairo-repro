@@ -33,7 +33,7 @@ from typing import Any
 import numpy as np
 from sklearn.cluster import KMeans
 
-from cairo_repro.extraction import strip_code_fences
+from cairo_repro.profiling.extraction import strip_code_fences
 
 # Each description is cut to this many characters in a candidate prompt.
 DESCRIPTION_LIMIT = 2869

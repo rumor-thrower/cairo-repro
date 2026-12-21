@@ -5,7 +5,7 @@ import random
 
 import pandas as pd
 
-from cairo_repro.dataset import (
+from cairo_repro.data.dataset import (
     add_negative_samples,
     id_maps,
     negative_pool,

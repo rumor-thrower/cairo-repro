@@ -9,9 +9,9 @@ import math
 
 import pytest
 
-from cairo_repro.events import EventLog
+from cairo_repro.output.events import EventLog
 from cairo_repro.pipeline import PipelineConfig, Templates, run_rerank
-from cairo_repro.rerank import Objectives, RerankInputs, RerankSample
+from cairo_repro.rerank.rerank import Objectives, RerankInputs, RerankSample
 
 RERANK = (
     "Domain: {dataset_domain}\nProfile: {user_profile}\n"

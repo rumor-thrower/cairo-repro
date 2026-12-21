@@ -9,7 +9,7 @@ calls, not only reach the same final key.
 import numpy as np
 import pytest
 
-from cairo_repro.key_discovery import (
+from cairo_repro.profiling.key_discovery import (
     REDUCE_CHUNK,
     candidate_prompts,
     cluster_labels,

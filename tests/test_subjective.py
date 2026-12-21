@@ -1,6 +1,6 @@
 import pytest
 
-from cairo_repro.subjective import rank_traits
+from cairo_repro.profiling.subjective import rank_traits
 
 TRAITS = [
     ("t1", [0.1, 0.9, 0.0]),

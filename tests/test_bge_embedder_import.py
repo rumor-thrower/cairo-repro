@@ -2,7 +2,7 @@ import builtins
 
 import pytest
 
-from cairo_repro.embedding import BGEM3Embedder
+from cairo_repro.encoding.embedding import BGEM3Embedder
 
 
 def test_missing_flagembedding_raises_clear_error(monkeypatch):

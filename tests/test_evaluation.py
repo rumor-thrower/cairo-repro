@@ -4,9 +4,9 @@ import numpy as np
 import pytest
 import torch
 
-from cairo_repro.adafs import AdaFSHard
-from cairo_repro.evaluation import evaluate, log_loss, roc_auc
-from cairo_repro.train import make_batches
+from cairo_repro.model.adafs import AdaFSHard
+from cairo_repro.model.evaluation import evaluate, log_loss, roc_auc
+from cairo_repro.model.train import make_batches
 
 
 @pytest.fixture(scope="module")

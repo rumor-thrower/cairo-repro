@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from cairo_repro.llm import OpenAIChat
+from cairo_repro.llm.adapter import OpenAIChat
 
 
 class FakeCompletions:

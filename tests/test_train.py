@@ -2,8 +2,8 @@ import numpy as np
 import pytest
 import torch
 
-from cairo_repro.adafs import AdaFSHard
-from cairo_repro.train import EarlyStopper, Trainer, make_batches, state_snapshot
+from cairo_repro.model.adafs import AdaFSHard
+from cairo_repro.model.train import EarlyStopper, Trainer, make_batches, state_snapshot
 
 
 @pytest.fixture(scope="module")

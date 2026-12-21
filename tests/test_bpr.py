@@ -8,7 +8,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from cairo_repro.bpr import BPRConfig, BPRModel, fit_bpr, rerank_candidates
+from cairo_repro.rerank.bpr import BPRConfig, BPRModel, fit_bpr, rerank_candidates
 
 
 def _model_with_scores(scores: list[float]) -> BPRModel:

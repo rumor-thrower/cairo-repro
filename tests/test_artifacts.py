@@ -4,9 +4,9 @@ import json
 
 from test_pipeline import _config, _synthetic
 
-from cairo_repro.artifacts import write_artifacts
+from cairo_repro.output.artifacts import write_artifacts
 from cairo_repro.pipeline import run_profiler
-from cairo_repro.stubs import HashEncoder, StubLLM
+from cairo_repro.testing.stubs import HashEncoder, StubLLM
 
 
 def _lines(path):

@@ -1,7 +1,7 @@
 import pytest
 
-from cairo_repro.aspects import restore_keys
-from cairo_repro.user_profile import (
+from cairo_repro.profiling.aspects import restore_keys
+from cairo_repro.profiling.user_profile import (
     collect_profiles,
     group_extractions,
     profile_rows,

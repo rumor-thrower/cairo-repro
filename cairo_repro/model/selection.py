@@ -15,13 +15,13 @@ import numpy as np
 import pandas as pd
 import torch
 
-from cairo_repro.adafs import SEARCH, AdaFSHard
-from cairo_repro.model_inputs import (
+from cairo_repro.encoding.model_inputs import (
     ID_COLUMNS,
     USER_VECTOR,
     entity_tables,
     gather_rows,
 )
+from cairo_repro.model.adafs import SEARCH, AdaFSHard
 
 
 def _search_masks(
@@ -91,7 +91,7 @@ def select_objectives(
     if tuple(categorical_order[:2]) != ID_COLUMNS or vector_order[0] != USER_VECTOR:
         raise ValueError(
             f"orders must start with {ID_COLUMNS} and {USER_VECTOR!r}, "
-            "the layout of `cairo_repro.model_inputs`"
+            "the layout of `cairo_repro.encoding.model_inputs`"
         )
     device = device or torch.device("cpu")
     pairs = list(dict.fromkeys(zip(user_ids, item_ids)))

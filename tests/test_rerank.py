@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from cairo_repro.rerank import (
+from cairo_repro.rerank.rerank import (
     Objectives,
     RerankInputs,
     RerankSample,

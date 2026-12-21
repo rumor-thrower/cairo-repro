@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 import torch
 
-from cairo_repro.adafs import AdaFSHard
+from cairo_repro.model.adafs import AdaFSHard
 
 
 @pytest.fixture(scope="module")
@@ -49,7 +49,7 @@ def test_mask_keeps_k_features_per_row(loaded):
 
 
 def test_kmax_pooling_returns_sorted_indices():
-    from cairo_repro.adafs import kmax_pooling
+    from cairo_repro.model.adafs import kmax_pooling
 
     x = torch.tensor([[0.1, 0.4, 0.2, 0.3]])
     idx, vals = kmax_pooling(x, 2)

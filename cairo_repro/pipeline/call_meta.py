@@ -10,8 +10,8 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from cairo_repro.llm.prompt_spans import Span
 from cairo_repro.pipeline.types import PipelineConfig
-from cairo_repro.prompt_spans import Span
 
 
 def _segment(

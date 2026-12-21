@@ -26,7 +26,7 @@ def embedder():
 
     if not isinstance(try_to_load_from_cache("BAAI/bge-m3", "config.json"), str):
         pytest.skip("BAAI/bge-m3 is not in the Hugging Face cache")
-    from cairo_repro.embedding import BGEM3Embedder
+    from cairo_repro.encoding.embedding import BGEM3Embedder
 
     return BGEM3Embedder(use_fp16=False, devices="cpu")
 

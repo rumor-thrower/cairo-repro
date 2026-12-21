@@ -21,7 +21,7 @@ from cairo_repro.pipeline import (
     profile_users,
     run_profiler,
 )
-from cairo_repro.stubs import HashEncoder, StubLLM
+from cairo_repro.testing.stubs import HashEncoder, StubLLM
 
 KEYS = ("color", "material")
 TEMPLATES = Templates(
@@ -190,7 +190,7 @@ class _Scripted:
 def test_extraction_failures_are_recorded_as_events(tmp_path):
     import json
 
-    from cairo_repro.events import EventLog
+    from cairo_repro.output.events import EventLog
 
     _, meta, _ = _synthetic()
     rows = meta[:3]
@@ -206,7 +206,7 @@ def test_extraction_failures_are_recorded_as_events(tmp_path):
 def test_failed_aspect_and_profile_calls_are_events(tmp_path):
     import json
 
-    from cairo_repro.events import EventLog
+    from cairo_repro.output.events import EventLog
 
     _, _, reviews = _synthetic()
     log = tmp_path / "events.jsonl"
@@ -223,7 +223,7 @@ def test_failed_aspect_and_profile_calls_are_events(tmp_path):
 def test_items_without_metadata_are_recorded_as_no_metadata(tmp_path):
     import json
 
-    from cairo_repro.events import EventLog
+    from cairo_repro.output.events import EventLog
 
     interactions, meta, reviews = _synthetic()
     extra = interactions.iloc[[0]].copy()
