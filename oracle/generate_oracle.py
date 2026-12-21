@@ -99,3 +99,7 @@ def main() -> None:
     }
     (args.out / "meta.json").write_text(json.dumps(meta, indent=2))
     print(f"wrote {len(meta['files'])} files to {args.out}")
+
+
+if __name__ == "__main__":
+    main()
