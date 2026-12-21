@@ -9,7 +9,7 @@ caller, so runs can be repeated exactly.
 from __future__ import annotations
 
 import itertools
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from typing import Any
 
 import torch
@@ -105,9 +105,19 @@ class Trainer:
         """One epoch at `stage` (0 pretrain, 1 search). Returns mean training loss."""
         if not valid_batches:
             raise ValueError("valid_batches must not be empty")
-        model = self.model
-        model.train()
+        self.model.train()
         valid_cycle = itertools.cycle(valid_batches)
+        total = self._run_batches(train_batches, valid_cycle, stage)
+        return total / max(len(train_batches), 1)
+
+    def _run_batches(
+        self,
+        train_batches: Sequence[Batch],
+        valid_cycle: Iterator[Batch],
+        stage: int,
+    ) -> float:
+        """Runs one optimisation pass over `train_batches`. Returns the summed loss."""
+        model = self.model
         total = 0.0
         for i, batch in enumerate(train_batches):
             loss, _ = self._forward(batch, stage)
@@ -126,7 +136,7 @@ class Trainer:
                     model.zero_grad()
                     loss_val.backward()
                     self.opt_darts.step()
-        return total / max(len(train_batches), 1)
+        return total
 
 
 def make_batches(
