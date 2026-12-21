@@ -29,7 +29,7 @@ from cairo_repro.model_inputs import (
     gather_rows,
     row_positions,
 )
-from cairo_repro.pipeline_types import CATEGORICAL_ORDER, PipelineConfig
+from cairo_repro.pipeline.types import CATEGORICAL_ORDER, PipelineConfig
 from cairo_repro.train import Batch, EarlyStopper, Trainer
 
 

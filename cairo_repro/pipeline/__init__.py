@@ -10,7 +10,7 @@ Stages, in order:
      (`stage_train.py`)
   6. feature selection for the test pairs (`selection.py`)
 
-Shared pieces: types and templates in `pipeline_types.py`, prompt segments for
+Shared pieces: types and templates in `types.py`, prompt segments for
 the event log in `call_meta.py`, and answer handling in `llm_calls.py`.
 
 Reranking (`stage_rerank.py`, `run_rerank`) is a separate call after the profiler, since
@@ -43,12 +43,30 @@ from typing import Any
 import pandas as pd
 import torch
 
-from cairo_repro.call_meta import _segment
 from cairo_repro.categorical import NUMERIC_FEATURES
 from cairo_repro.events import EventLog
 from cairo_repro.key_discovery import key_descriptions, key_names, normalize_keys
 from cairo_repro.model_inputs import entity_tables
-from cairo_repro.pipeline_types import (
+from cairo_repro.pipeline.call_meta import _segment
+from cairo_repro.pipeline.stage_encode import encode_items
+from cairo_repro.pipeline.stage_extract import extract_objectives, item_description
+from cairo_repro.pipeline.stage_profile import (
+    _profile_subjective,
+    extract_review_aspects,
+    profile_items,
+    profile_users,
+)
+from cairo_repro.pipeline.stage_rerank import RerankResult, run_rerank
+from cairo_repro.pipeline.stage_train import (
+    _build_model,
+    _categorical_dims,
+    _drop_items_without_metadata,
+    _frame_tensors,
+    _train_and_test,
+    build_splits,
+    fit_schedule,
+)
+from cairo_repro.pipeline.types import (
     CATEGORICAL_ORDER,
     TEXT_META_FEATURES,
     ChatModel,
@@ -58,24 +76,6 @@ from cairo_repro.pipeline_types import (
     Templates,
 )
 from cairo_repro.selection import select_objectives
-from cairo_repro.stage_encode import encode_items
-from cairo_repro.stage_extract import extract_objectives, item_description
-from cairo_repro.stage_profile import (
-    _profile_subjective,
-    extract_review_aspects,
-    profile_items,
-    profile_users,
-)
-from cairo_repro.stage_rerank import RerankResult, run_rerank
-from cairo_repro.stage_train import (
-    _build_model,
-    _categorical_dims,
-    _drop_items_without_metadata,
-    _frame_tensors,
-    _train_and_test,
-    build_splits,
-    fit_schedule,
-)
 from cairo_repro.text_features import TextEncoder
 from cairo_repro.train import make_batches
 

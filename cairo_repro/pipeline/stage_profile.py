@@ -12,12 +12,12 @@ from typing import Any
 import pandas as pd
 
 from cairo_repro.aspects import collect_aspects, review_prompt_spans
-from cairo_repro.call_meta import _segment, _stage_segments
 from cairo_repro.events import EventLog
 from cairo_repro.extraction import subjective_rows
 from cairo_repro.item_profile import build_item_prompts, parse_item_profiles
-from cairo_repro.llm_calls import _complete_or_empty
-from cairo_repro.pipeline_types import (
+from cairo_repro.pipeline.call_meta import _segment, _stage_segments
+from cairo_repro.pipeline.llm_calls import _complete_or_empty
+from cairo_repro.pipeline.types import (
     ChatModel,
     PipelineConfig,
     ProfileTrace,

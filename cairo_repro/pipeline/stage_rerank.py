@@ -11,12 +11,12 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from cairo_repro.call_meta import _stage_segments
 from cairo_repro.chunking import chunk_slices
 from cairo_repro.events import EventLog
-from cairo_repro.llm_calls import _answer_status
 from cairo_repro.metrics import compute_metrics
-from cairo_repro.pipeline_types import ChatModel, PipelineConfig
+from cairo_repro.pipeline.call_meta import _stage_segments
+from cairo_repro.pipeline.llm_calls import _answer_status
+from cairo_repro.pipeline.types import ChatModel, PipelineConfig
 from cairo_repro.prompt_spans import Span
 from cairo_repro.rerank import (
     PromptOptions,

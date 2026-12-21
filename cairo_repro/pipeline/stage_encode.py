@@ -8,7 +8,7 @@ from typing import Any
 import pandas as pd
 
 from cairo_repro.categorical import NUMERIC_FEATURES, encode_numeric_feature
-from cairo_repro.pipeline_types import TEXT_META_FEATURES
+from cairo_repro.pipeline.types import TEXT_META_FEATURES
 from cairo_repro.text_features import (
     TextEncoder,
     encode_text_feature_list,
