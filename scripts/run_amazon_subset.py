@@ -275,7 +275,7 @@ def read_jsonl(path: Path):
                 yield json.loads(line)
 
 
-def main() -> None:
+def _build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser()
     ap.add_argument("--raw", type=Path, required=True)
     ap.add_argument("--category", default="Video_Games")
@@ -313,7 +313,11 @@ def main() -> None:
         default=time.strftime("%Y%m%dT%H%M%S"),
         help="tag written to every LLM log line (default: start time)",
     )
-    args = ap.parse_args()
+    return ap
+
+
+def main() -> None:
+    args = _build_parser().parse_args()
     if args.prompts_dir and args.llm != "openai":
         sys.exit("--prompts-dir needs --llm openai: the stub matches its own templates")
     if args.discover:
