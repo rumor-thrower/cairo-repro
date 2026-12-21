@@ -86,7 +86,13 @@ def build_llms(args: argparse.Namespace) -> dict[str, object]:
     """One chat model per stage. Extraction and aspects ask for JSON."""
     if args.llm == "stub":
         stub = StubLLM()
-        return {"extraction": stub, "aspect": stub, "profile": stub}
+        return {
+            "extraction": stub,
+            "aspect": stub,
+            "profile": stub,
+            "key_discovery": stub,
+            "subjective": stub,
+        }
     key = os.environ.get("OPENAI_API_KEY")
     if not key:
         sys.exit(
@@ -114,6 +120,10 @@ def build_llms(args: argparse.Namespace) -> dict[str, object]:
         "extraction": ("extraction", True),
         "aspect": ("aspect", True),
         "profile": ("user_profile", False),
+        # Own log stages, so discovery and subjective calls are not counted as
+        # extraction. Both ask for JSON, as the extraction stage does.
+        "key_discovery": ("key_discovery", True),
+        "subjective": ("subjective", True),
     }
     return {
         "budget": budget,
@@ -242,7 +252,7 @@ def main() -> None:
             dataset_domain,
             (args.prompts_dir / "explore-keys.txt").read_text(),
             (args.prompts_dir / "reassess-merge.txt").read_text(),
-            llms["extraction"].complete,
+            llms["key_discovery"].complete,
             n_clusters=min(20, len(descriptions)),
             seed=args.seed,
         )
@@ -255,7 +265,7 @@ def main() -> None:
                 subjective=(args.prompts_dir / "extract-sub.txt").read_text(),
             ),
         )
-        subjective_llm = llms["extraction"]
+        subjective_llm = llms["subjective"]
 
     interactions = reviews[["user_id", "parent_asin", "timestamp"]]
     result = run_profiler(
