@@ -22,10 +22,16 @@ def _jsonl(path: Path, rows: list[dict]) -> None:
             f.write(json.dumps(row, ensure_ascii=False) + "\n")
 
 
-def write_artifacts(result: PipelineResult, reviews: pd.DataFrame, out: Path) -> Path:
-    """Write the artifacts into `out/artifacts/` and return that folder."""
+def _artifact_folder(out: Path) -> Path:
+    """Create `out/artifacts/` if needed and return it."""
     folder = out / "artifacts"
     folder.mkdir(parents=True, exist_ok=True)
+    return folder
+
+
+def write_artifacts(result: PipelineResult, reviews: pd.DataFrame, out: Path) -> Path:
+    """Write the artifacts into `out/artifacts/` and return that folder."""
+    folder = _artifact_folder(out)
     _jsonl(folder / "objectives.jsonl", result.objectives)
 
     trace = result.profile_trace
@@ -74,8 +80,6 @@ def write_rerank_artifact(result: RerankResult, out: Path) -> Path:
     Each row has the candidate order shown to the model, the ranking it gave, the
     ground-truth rank and the metrics for that user. Embeddings are not written.
     """
-    folder = out / "artifacts"
-    folder.mkdir(parents=True, exist_ok=True)
-    path = folder / "rerank.jsonl"
+    path = _artifact_folder(out) / "rerank.jsonl"
     _jsonl(path, result.rows)
     return path
