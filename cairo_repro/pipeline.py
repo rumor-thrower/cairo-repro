@@ -706,6 +706,48 @@ def _rerank_row(
     return row, rank
 
 
+def _rerank_prompts(
+    config: PipelineConfig,
+    template: str,
+    samples: Sequence[RerankSample],
+    inputs: RerankInputs,
+    gold: Mapping[str, str],
+    options: PromptOptions,
+    rng: random.Random | None,
+    profiles: Mapping[str, str],
+) -> tuple[list[str], list[dict[str, Any]]]:
+    """Build each user's rerank prompt and the meta of its call, in sample order."""
+    domain = {"dataset_domain": config.dataset_domain}
+    prompts: list[str] = []
+    metas: list[dict[str, Any]] = []
+    for s in samples:
+        parts = rerank_parts(s, inputs, options, rng)
+        profile = profiles.get(s.user_id, "")
+        prompt, spans = fill_rerank_template_spans(
+            template, {**parts, **domain}, profile
+        )
+        prompts.append(prompt)
+        metas.append(_rerank_meta(config, s, gold[s.user_id], prompt, spans))
+    return prompts, metas
+
+
+def _rerank_rows(
+    samples: Sequence[RerankSample],
+    answers: Sequence[str | None],
+    gold: Mapping[str, str],
+    events: EventLog | None,
+) -> tuple[list[dict[str, Any]], list[int]]:
+    """Turn each user's answer into its result row, and collect the ranks that exist."""
+    rows: list[dict[str, Any]] = []
+    ranks: list[int] = []
+    for s, answer in zip(samples, answers, strict=True):
+        row, rank = _rerank_row(s, answer, gold[s.user_id], events)
+        rows.append(row)
+        if rank is not None:
+            ranks.append(rank)
+    return rows, ranks
+
+
 def _rerank_meta(
     config: PipelineConfig,
     s: RerankSample,
@@ -765,27 +807,13 @@ def run_rerank(
             raise ValueError(f"ground truth of user {s.user_id} is not a candidate")
     profiles = profiles or {}
 
-    domain = {"dataset_domain": config.dataset_domain}
-    prompts: list[str] = []
-    metas: list[dict[str, Any]] = []
-    for s in samples:
-        parts = rerank_parts(s, inputs, options, rng)
-        profile = profiles.get(s.user_id, "")
-        prompt, spans = fill_rerank_template_spans(
-            template, {**parts, **domain}, profile
-        )
-        prompts.append(prompt)
-        metas.append(_rerank_meta(config, s, gold[s.user_id], prompt, spans))
+    prompts, metas = _rerank_prompts(
+        config, template, samples, inputs, gold, options, rng, profiles
+    )
 
     answers: list[str | None] = []
     for sl in chunk_slices(len(prompts), config.chunk_size):
         answers.extend(llm.complete(prompts[sl], metas[sl]))
 
-    rows: list[dict[str, Any]] = []
-    ranks: list[int] = []
-    for s, answer in zip(samples, answers, strict=True):
-        row, rank = _rerank_row(s, answer, gold[s.user_id], events)
-        rows.append(row)
-        if rank is not None:
-            ranks.append(rank)
+    rows, ranks = _rerank_rows(samples, answers, gold, events)
     return RerankResult(rows=rows, metrics=compute_metrics(ranks))
