@@ -103,20 +103,26 @@ def _profile_tab():
 def run_filter(user_id: str):
     if not user_id:
         return [], "Pick a user first.", "", gr.update(choices=[], value=None)
+
+    def _candidate_view(f):
+        # Pure: depends only on `f`, so it can be tested without Gradio state.
+        rows = [
+            [_title(a), a, ", ".join(f.features.get(a, [])) or "(none kept)"]
+            for a in f.candidates
+        ]
+        first = f.candidates[0] if f.candidates else None
+        choices = [_item_label(a) for a in f.candidates]
+        return rows, first, choices
+
     f = filter_user(INDEX, user_id)
-    rows = [
-        [_title(a), a, ", ".join(f.features.get(a, [])) or "(none kept)"]
-        for a in f.candidates
-    ]
+    rows, first, choices = _candidate_view(f)
     summary = (
         f"**User {user_id}**: {len(f.candidates)} candidates. Online filtering took "
         f"{f.seconds * 1000:.1f} ms with no LLM call.\n\n"
         "Ground truth (last interaction, for reference): "
         f"`{_title(f.gold)}` (`{f.gold}`)"
     )
-    first = f.candidates[0] if f.candidates else None
     block = f.blocks.get(first, "") if first else ""
-    choices = [_item_label(a) for a in f.candidates]
     return rows, summary, block, gr.update(choices=choices, value=first)
 
 
