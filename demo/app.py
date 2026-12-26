@@ -256,10 +256,24 @@ def _md_table(headers: list[str], rows: list[list[str]]) -> str:
     return "\n".join(lines)
 
 
-def users_for_item(asin: str):
-    """Reset the user picker to the first two users who have `asin`."""
+def default_users(asin: str) -> list[str]:
+    """The first two users whose item profiles differ, so the view shows a contrast.
+    If no two profiles differ, the first two users who have `asin`."""
     users = USERS_OF_ITEM.get(asin, [])
-    return gr.update(choices=users, value=users[:2])
+    profiles = {
+        u: _item_profile(filter_user(INDEX, u).blocks.get(asin, "")) for u in users
+    }
+    for i, a in enumerate(users):
+        for b in users[i + 1 :]:
+            if profiles[a] != profiles[b]:
+                return [a, b]
+    return users[:2]
+
+
+def users_for_item(asin: str):
+    """Reset the user picker to the default pair for `asin`."""
+    users = USERS_OF_ITEM.get(asin, [])
+    return gr.update(choices=users, value=default_users(asin))
 
 
 def run_compare(asin: str, user_ids: list[str]) -> str:
@@ -302,7 +316,7 @@ def _compare_tab():
         )
         cusers = gr.Dropdown(
             choices=USERS_OF_ITEM[DEFAULT_ITEM],
-            value=USERS_OF_ITEM[DEFAULT_ITEM][:2],
+            value=default_users(DEFAULT_ITEM),
             multiselect=True,
             max_choices=4,
             label="users who have this item (up to 4)",
