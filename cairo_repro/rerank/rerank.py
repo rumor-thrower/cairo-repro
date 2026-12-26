@@ -125,6 +125,29 @@ def _top_trait(inputs: RerankInputs, user_id: str, asin: str) -> Subjective | No
     return next(t for t in traits if t.trait_id == ranked[0])
 
 
+def _trait_texts(
+    inputs: RerankInputs,
+    user_id: str,
+    asin: str,
+    opts: PromptOptions,
+    rng: random.Random | None,
+) -> list[str]:
+    """Trait texts shown for one item under `opts.subjective`; empty if there are none.
+
+    The `random` ablation draws one trait from `rng`, and only if the item has traits.
+    """
+    traits = [t for t in inputs.subjectives if t.parent_asin == asin]
+    if opts.subjective == "selection":
+        top = _top_trait(inputs, user_id, asin)
+        return [f"{top.name}; {top.description}"] if top is not None else []
+    if not traits:
+        return []
+    if opts.subjective == "random":
+        pick = _require_rng(rng).choice(traits)
+        return [f"{pick.name}; {pick.description}"]
+    return [f"{t.name}; {t.description}" for t in traits]
+
+
 def _subjective_texts(
     inputs: RerankInputs,
     user_id: str,
@@ -139,20 +162,13 @@ def _subjective_texts(
     texts: dict[str, list[str]] = {}
     related: dict[str, list[str]] = {}
     for asin in asins:
-        traits = [t for t in inputs.subjectives if t.parent_asin == asin]
-        if opts.subjective == "selection":
+        lines = _trait_texts(inputs, user_id, asin, opts, rng)
+        if lines:
+            texts[asin] = lines
+        if opts.subjective == "selection" and opts.obj_for_sub:
             top = _top_trait(inputs, user_id, asin)
             if top is not None:
-                texts[asin] = [f"{top.name}; {top.description}"]
-                if opts.obj_for_sub:
-                    related[asin] = list(top.related_features)
-        elif opts.subjective == "random":
-            if traits:
-                pick = _require_rng(rng).choice(traits)
-                texts[asin] = [f"{pick.name}; {pick.description}"]
-        else:  # all
-            if traits:
-                texts[asin] = [f"{t.name}; {t.description}" for t in traits]
+                related[asin] = list(top.related_features)
     return texts, related
 
 
