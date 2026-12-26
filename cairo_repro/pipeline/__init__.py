@@ -186,6 +186,9 @@ def run_profiler(
         objectives=objectives,
         profile_trace=profile_trace,
         subjective=subjective,
+        model=model,
+        items=items,
+        user_profiles=user_profiles,
     )
 
 

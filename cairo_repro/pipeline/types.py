@@ -10,6 +10,8 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
+import pandas as pd
+
 from cairo_repro.encoding.categorical import NUMERIC_FEATURES
 from cairo_repro.model.evaluation import EvalResult
 
@@ -87,6 +89,13 @@ class PipelineResult:
     profile_trace: ProfileTrace | None = None
     # Subjective trait rows (`subjective_rows`); empty if no subjective template.
     subjective: list[dict[str, Any]] = field(default_factory=list)
+    # Trained model and the tables it reads, kept so that the offline index can
+    # be written (`output/index.py`) and the online filter can run without the
+    # LLM. `items` is the encoded item table, `user_profiles` has `user_id` and
+    # `embedding`. None when the result is built without them.
+    model: Any = None
+    items: pd.DataFrame | None = None
+    user_profiles: pd.DataFrame | None = None
 
     @property
     def auc(self) -> float:
