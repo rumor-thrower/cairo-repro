@@ -25,20 +25,20 @@ class MultiLayerPerceptron(nn.Module):
         output_layer: bool = False,
     ):
         super().__init__()
-        self.mlps = nn.ModuleList()
-        self.out_layer = output_layer
-        for dim in embed_dims:
-            self.mlps.append(
-                nn.Sequential(
-                    nn.Linear(input_dim, dim),
-                    nn.BatchNorm1d(dim),
-                    nn.ReLU(),
-                    nn.Dropout(p=dropout),
-                )
+        in_dims = [input_dim, *embed_dims[:-1]]
+        self.mlps = nn.ModuleList(
+            nn.Sequential(
+                nn.Linear(d_in, d_out),
+                nn.BatchNorm1d(d_out),
+                nn.ReLU(),
+                nn.Dropout(p=dropout),
             )
-            input_dim = dim
+            for d_in, d_out in zip(in_dims, embed_dims)
+        )
+        self.out_layer = output_layer
         if self.out_layer:
-            self.out = nn.Linear(input_dim, 1)
+            out_dim = embed_dims[-1] if embed_dims else input_dim
+            self.out = nn.Linear(out_dim, 1)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         for layer in self.mlps:
@@ -124,6 +124,34 @@ class AdaFSHard(nn.Module):
         )
         self.BN = nn.BatchNorm1d(embed_dim)
 
+    def _embed_fields(
+        self, cat_field: torch.Tensor | None, vec_field: torch.Tensor | None
+    ) -> list[torch.Tensor]:
+        """Returns one embedding per present field group, to be concatenated."""
+        features = []
+        if cat_field is not None and self.num_cat > 0:
+            features.append(self.emb(cat_field.long()))
+        if vec_field is not None and self.num_vec > 0:
+            embs = [
+                self.vec_projections[i](vec_field[:, i, :]) for i in range(self.num_vec)
+            ]
+            features.append(torch.stack(embs, dim=2))
+        return features
+
+    def _apply_controller(
+        self, field: torch.Tensor, stage: int
+    ) -> tuple[torch.Tensor, torch.Tensor | None]:
+        """Returns (field, mask); the mask is None unless the controller runs."""
+        if not (self.use_controller and stage == SEARCH):
+            return field, None
+        weight = self.controller(field)
+        index, kw = kmax_pooling(weight, self.k)
+        if self.re_weight:
+            kw = kw / kw.sum(dim=1, keepdim=True)
+        mask = torch.zeros_like(weight)
+        mask = mask.scatter_(1, index, kw if self.use_weight else torch.ones_like(kw))
+        return field * mask.unsqueeze(1), mask
+
     def forward(
         self,
         cat_field: torch.Tensor | None = None,
@@ -136,28 +164,10 @@ class AdaFSHard(nn.Module):
         1 = search. The mask is returned only when the controller is on and
         `stage == 1`. Callers pass it on every call; nothing is stored on the model.
         """
-        features = []
-        if cat_field is not None and self.num_cat > 0:
-            features.append(self.emb(cat_field.long()))
-        if vec_field is not None and self.num_vec > 0:
-            embs = [
-                self.vec_projections[i](vec_field[:, i, :]) for i in range(self.num_vec)
-            ]
-            features.append(torch.stack(embs, dim=2))
+        features = self._embed_fields(cat_field, vec_field)
         field = torch.cat(features, dim=2)  # (batch, embed_dim, num_total)
         field = self.BN(field)
-
-        mask = None
-        if self.use_controller and stage == SEARCH:
-            weight = self.controller(field)
-            index, kw = kmax_pooling(weight, self.k)
-            if self.re_weight:
-                kw = kw / kw.sum(dim=1, keepdim=True)
-            mask = torch.zeros_like(weight)
-            mask = mask.scatter_(
-                1, index, kw if self.use_weight else torch.ones_like(kw)
-            )
-            field = field * mask.unsqueeze(1)
+        field, mask = self._apply_controller(field, stage)
 
         scores = torch.sigmoid(self.mlp(field.flatten(start_dim=1).float()).squeeze(1))
         return scores, mask
