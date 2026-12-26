@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -268,6 +269,30 @@ def test_generator_main_writes_meta_with_matching_file_list(
     on_disk = sorted(p.name for p in tmp_path.iterdir() if p.name != "meta.json")
     assert sorted(meta["files"]) == on_disk
     assert meta["device"] == "cpu"
+
+
+@needs_official
+def test_generator_script_runs_from_command_line(tmp_path):
+    # Runs the file as a script, the way the README tells users to. The other
+    # generator tests call main() directly, so they miss a missing
+    # `if __name__ == "__main__"` guard.
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(ORACLE_DIR / "generate_oracle.py"),
+            "--official",
+            CAIRO_OFFICIAL,
+            "--out",
+            str(tmp_path),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=900,
+    )
+    assert result.returncode == 0, result.stderr[-2000:]
+    meta = json.loads((tmp_path / "meta.json").read_text())
+    committed = sorted(p.name for p in DATA_DIR.iterdir() if p.name != "meta.json")
+    assert sorted(meta["files"]) == committed
 
 
 @needs_official

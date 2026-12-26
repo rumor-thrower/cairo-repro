@@ -1,7 +1,8 @@
 """Write a run's intermediate values to `out/artifacts/` for inspection.
 
 Only small values are written: objective rows, aspect answers, user extraction
-text and profile text, the selected features, and the training history.
+text and profile text, subjective trait rows (without embeddings), the selected
+features, and the training history.
 Embeddings are not written, since they are large and can be recomputed.
 """
 
@@ -53,6 +54,13 @@ def write_artifacts(result: PipelineResult, reviews: pd.DataFrame, out: Path) ->
             ],
         )
 
+    _jsonl(
+        folder / "subjective.jsonl",
+        [
+            {k: v for k, v in row.items() if k != "embedding"}
+            for row in result.subjective
+        ],
+    )
     (folder / "selected.json").write_text(
         json.dumps(result.selected, ensure_ascii=False, indent=1)
     )
