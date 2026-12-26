@@ -57,6 +57,7 @@ def filter_user(index: OfflineIndex, user_id: str) -> OnlineFilter:
         index.vector_names,
         index.item_vector_names,
         index.numeric_names,
+        tables=index.entity_tables(),
     )
     inputs = replace(index.inputs, masks=masks)
     fields = {asin: item_fields(inputs, user_id, asin) for asin in asins}
