@@ -11,10 +11,12 @@ Stages, in order:
 Reranking (`rerank.py`, `run_rerank`) is a separate call after the profiler, since
 it needs candidates and traits that the profiler does not produce.
 
-Not ported, so they come in as inputs: the objective key list (official key
-discovery and clustering need BGE-M3 and LLM calls), the subjective traits and
-the reranking candidates (BPR-MF candidate generation is not ported).
-The LLM and the embedder are injected, so nothing here calls a network.
+Keys come from `config.keys`. They are either given, or discovered with
+`key_discovery.py` and applied with `config_with_keys`. Subjective traits come
+from `item_profile.py` (`profile_items`) when `config.templates.subjective` is set.
+Not ported: the reranking candidates (BPR-MF candidate generation). The LLM and
+the embedder are injected, so nothing here calls a network. Clustering for key
+discovery takes embeddings from the caller (BGE-M3 in the official code).
 
 Deviations from the official code, all recorded in the design doc:
   * The final test uses the last-epoch model, as the official code does. No
@@ -30,7 +32,7 @@ import json
 import random
 import warnings
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Protocol
 
 import numpy as np
@@ -53,7 +55,10 @@ from cairo_repro.extraction import (
     objective_table,
     parse_key_values,
     render_key_prompt_spans,
+    subjective_rows,
 )
+from cairo_repro.item_profile import build_item_prompts, parse_item_profiles
+from cairo_repro.key_discovery import key_descriptions, key_names, normalize_keys
 from cairo_repro.metrics import compute_metrics
 from cairo_repro.model_inputs import entity_tables, gather_rows, row_positions
 from cairo_repro.prompt_spans import Span
@@ -103,6 +108,8 @@ class Templates:
     # {user_profile} {history} {candidates} {asin_list}; the domain is in the text.
     # Optional, because only `run_rerank` uses it.
     rerank: str | None = None
+    # {dataset_domain} {item_summary} {review_extractions}; None = not used
+    subjective: str | None = None
 
 
 @dataclass(frozen=True)
@@ -150,6 +157,8 @@ class PipelineResult:
     # Intermediate values, for inspection. Embeddings and encoded tables are not kept.
     objectives: list[dict[str, Any]] = field(default_factory=list)
     profile_trace: ProfileTrace | None = None
+    # Subjective trait rows (`subjective_rows`); empty if no subjective template.
+    subjective: list[dict[str, Any]] = field(default_factory=list)
 
     @property
     def auc(self) -> float:
@@ -284,19 +293,13 @@ def extract_objectives(
     return objective_table(extractions, meta_rows)
 
 
-def profile_users(
+def extract_review_aspects(
     reviews: pd.DataFrame,
     config: PipelineConfig,
     llm: ChatModel,
-    embed: TextEncoder,
-    *,
-    profile_llm: ChatModel | None = None,
     events: EventLog | None = None,
-) -> tuple[pd.DataFrame, ProfileTrace]:
-    """User profile table (`user_id`, `user_profile`, `embedding`) and its trace.
-
-    Review aspects use `llm`; the profile text uses `profile_llm` if given.
-    """
+) -> dict[int, str]:
+    """Review aspect answers keyed by review position, one LLM call per review."""
     review_rows = list(reviews.itertuples(index=False))
     aspect_rendered = [
         review_prompt_spans(
@@ -319,13 +322,32 @@ def profile_users(
             zip(review_rows, aspect_rendered, strict=True)
         )
     ]
-    aspects = collect_aspects(
+    return collect_aspects(
         list(range(len(prompts))),
         prompts,
         _complete_or_empty(llm, events, "aspect"),
         config.chunk_size,
         metas=aspect_metas,
     )
+
+
+def profile_users(
+    reviews: pd.DataFrame,
+    config: PipelineConfig,
+    llm: ChatModel,
+    embed: TextEncoder,
+    *,
+    profile_llm: ChatModel | None = None,
+    events: EventLog | None = None,
+    aspects: dict[int, str] | None = None,
+) -> tuple[pd.DataFrame, ProfileTrace]:
+    """User profile table (`user_id`, `user_profile`, `embedding`) and its trace.
+
+    Review aspects use `llm` unless `aspects` is given (computed once and shared
+    with `profile_items`); the profile text uses `profile_llm` if given.
+    """
+    if aspects is None:
+        aspects = extract_review_aspects(reviews, config, llm, events)
     joined = group_extractions(list(enumerate(reviews["user_id"].tolist())), aspects)
     users = list(joined)
     profile_rendered = [
@@ -364,6 +386,65 @@ def profile_users(
         texts=dict(zip(users, texts, strict=True)),
     )
     return pd.DataFrame(rows), trace
+
+
+def profile_items(
+    reviews: pd.DataFrame,
+    objectives: Sequence[Mapping[str, Any]],
+    config: PipelineConfig,
+    llm: ChatModel,
+    embed: TextEncoder,
+    *,
+    aspects: dict[int, str],
+) -> list[dict[str, Any]]:
+    """Subjective trait rows (`subjective_rows`): one per profile, with an embedding.
+
+    `aspects` are the review aspects from `extract_review_aspects`. Items without
+    reviews or without an objective row get no profile. An invalid answer raises
+    ValueError (see `item_profile.py`).
+    """
+    if config.templates.subjective is None:
+        raise ValueError("config.templates.subjective is needed for item profiles")
+    asins, prompts = build_item_prompts(
+        config.templates.subjective,
+        config.dataset_domain,
+        reviews["parent_asin"].tolist(),
+        aspects,
+        objectives,
+    )
+    base = [
+        _segment("template", "config.templates.subjective", None),
+        _segment("dataset_domain", "config.dataset_domain", config.dataset_domain),
+    ]
+    metas = [{"parent_asin": a, "segments": base} for a in asins]
+    answers = collect_profiles(
+        prompts,
+        lambda batch, metas_: llm.complete(batch, metas_),
+        config.chunk_size,
+        metas=metas,
+    )
+    profiles = [
+        {"parent_asin": a, "profiles": parse_item_profiles(t, a)}
+        for a, t in zip(asins, answers, strict=True)
+    ]
+    return subjective_rows(
+        profiles,
+        lambda ts: embed.encode(ts, batch_size=24, max_length=2048)["dense_vecs"],
+    )
+
+
+def config_with_keys(config: PipelineConfig, final_answer: str) -> PipelineConfig:
+    """Config whose keys and descriptions come from a key discovery answer.
+
+    `final_answer` is the string from `discover_keys`. Its names replace
+    `config.keys` and its descriptions replace `config.key_descriptions`.
+    """
+    obj = normalize_keys(final_answer)
+    return replace(
+        config,
+        keys=key_names(obj),
+        key_descriptions=key_descriptions(obj),
+    )
 
 
 def _complete_or_empty(
@@ -460,13 +541,15 @@ def run_profiler(
     extraction_llm: ChatModel | None = None,
     aspect_llm: ChatModel | None = None,
     profile_llm: ChatModel | None = None,
+    subjective_llm: ChatModel | None = None,
     events: EventLog | None = None,
 ) -> PipelineResult:
     """Run the profiler on one dataset.
 
     `interactions` needs `user_id`, `parent_asin` and `timestamp`. `llm` is the
     default for every LLM call; the per-stage arguments override it, so each
-    stage can use its own response format.
+    stage can use its own response format. Subjective traits are skipped when
+    `config.templates.subjective` is None.
     """
     torch.manual_seed(config.seed)
     known = {m["parent_asin"] for m in item_meta}
@@ -483,6 +566,7 @@ def run_profiler(
 
     objectives = extract_objectives(item_meta, config, extraction_llm or llm, events)
     items = encode_items(objectives, config.keys, encoder)
+    aspects = extract_review_aspects(reviews, config, aspect_llm or llm, events)
     user_profiles, profile_trace = profile_users(
         reviews,
         config,
@@ -490,7 +574,18 @@ def run_profiler(
         encoder,
         profile_llm=profile_llm,
         events=events,
+        aspects=aspects,
     )
+    subjective: list[dict[str, Any]] = []
+    if config.templates.subjective is not None:
+        subjective = profile_items(
+            reviews,
+            objectives,
+            config,
+            subjective_llm or llm,
+            encoder,
+            aspects=aspects,
+        )
     vector_names = ["user_profile", *config.keys, *TEXT_META_FEATURES]
     item_vector_names = vector_names[1:]
 
@@ -561,6 +656,7 @@ def run_profiler(
         history=history,
         objectives=objectives,
         profile_trace=profile_trace,
+        subjective=subjective,
     )
 
 

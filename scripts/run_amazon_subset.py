@@ -33,6 +33,7 @@ import sys
 import time
 from collections import Counter
 from collections.abc import Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -41,10 +42,13 @@ import pandas as pd
 from cairo_repro.artifacts import write_artifacts, write_rerank_artifact
 from cairo_repro.dataset import negative_pool
 from cairo_repro.events import EventLog
+from cairo_repro.key_discovery import discover_keys
 from cairo_repro.pipeline import (
     PipelineConfig,
     PipelineResult,
     Templates,
+    config_with_keys,
+    item_description,
     run_profiler,
     run_rerank,
 )
@@ -133,6 +137,10 @@ def build_llms(args: argparse.Namespace) -> dict[str, object]:
         "aspect": ("aspect", True),
         "profile": ("user_profile", False),
         "rerank": ("rerank", True),
+        # Own log stages, so discovery and subjective calls are not counted as
+        # extraction. Both ask for JSON, as the extraction stage does.
+        "key_discovery": ("key_discovery", True),
+        "subjective": ("subjective", True),
     }
     chats = {
         role: OpenAIChat(client, json_object=json_obj, stage=stage, **common)
@@ -282,6 +290,12 @@ def main() -> None:
         help="keep requests in OpenAI dashboard logs (OpenAI stores the prompts)",
     )
     ap.add_argument(
+        "--discover",
+        action="store_true",
+        help="discover keys and make subjective traits (needs --llm openai and "
+        "--prompts-dir with explore-keys, reassess-merge and extract-sub files)",
+    )
+    ap.add_argument(
         "--run-id",
         default=time.strftime("%Y%m%dT%H%M%S"),
         help="tag written to every LLM log line (default: start time)",
@@ -289,6 +303,9 @@ def main() -> None:
     args = ap.parse_args()
     if args.prompts_dir and args.llm != "openai":
         sys.exit("--prompts-dir needs --llm openai: the stub matches its own templates")
+    if args.discover:
+        if args.llm != "openai" or args.prompts_dir is None:
+            sys.exit("--discover needs --llm openai and --prompts-dir")
     templates = load_templates(args.prompts_dir)
     llms = build_llms(args)  # checks the key before the slow file passes
 
@@ -331,6 +348,32 @@ def main() -> None:
         pretrain_epochs=2,
         search_epochs=2,
     )
+    subjective_llm = None
+    if args.discover:
+        descriptions = [item_description(m) for m in meta]
+        embeddings = HashEncoder().encode(descriptions)["dense_vecs"]
+        ask_key = llms["key_discovery"]
+        final_answer = discover_keys(
+            descriptions,
+            embeddings,
+            config.dataset_domain,
+            (args.prompts_dir / "explore-keys.txt").read_text(),
+            (args.prompts_dir / "reassess-merge.txt").read_text(),
+            lambda prompts: ask_key.complete(prompts, [{} for _ in prompts]),
+            n_clusters=min(20, len(descriptions)),
+            seed=args.seed,
+        )
+        config = config_with_keys(config, final_answer)
+        print(f"discovered keys: {list(config.keys)}")
+        config = replace(
+            config,
+            templates=replace(
+                config.templates,
+                subjective=(args.prompts_dir / "extract-sub.txt").read_text(),
+            ),
+        )
+        subjective_llm = llms["subjective"]
+
     interactions = reviews[["user_id", "parent_asin", "timestamp"]]
     if args.embedder == "bge":
         from cairo_repro.embedding import BGEM3Embedder
@@ -348,6 +391,7 @@ def main() -> None:
         extraction_llm=llms["extraction"],
         aspect_llm=llms["aspect"],
         profile_llm=llms["profile"],
+        subjective_llm=subjective_llm,
         events=events,
     )
     artifacts = write_artifacts(result, reviews, args.out)

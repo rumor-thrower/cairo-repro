@@ -1363,6 +1363,252 @@ def write_bge_embeddings(out: Path) -> None:
     )
 
 
+def write_key_discovery(out: Path, official: Path) -> None:
+    """Key discovery end to end, with BGE-M3 and the LLM stubbed.
+
+    `BGEM3FlagModel` and `ask_prompts` are replaced inside the official module,
+    so `initialize_key_per_cluster` runs unchanged: KMeans, the chunked candidate
+    prompts, and the iterative merges. Every call is recorded in order, with its
+    prompts and answers, so the package can replay them.
+    """
+    import re
+    import tempfile
+    import zlib
+
+    import extraction.objective_profile as objective_mod
+    from extraction.objective_profile import initialize_key_per_cluster
+    from utils.process_string import strip_markdown_code_fences
+
+    domain = "Video Games"
+    descriptions = [
+        json.dumps(
+            {
+                "title": f"Item {i}",
+                "features": [f"feature {i % 5}"],
+                "description": f"text {i} " * (1 + i % 4),
+            }
+        )
+        for i in range(60)
+    ]
+    descriptions[7] = descriptions[7] + "x" * 3000  # past the 2869-char cut
+
+    def vector(text: str) -> np.ndarray:
+        rng = np.random.default_rng(zlib.crc32(text.encode("utf-8")))
+        return rng.normal(size=8).astype(np.float32)
+
+    class FakeBGE:
+        """Fixed vector per text, in place of BGE-M3."""
+
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def encode(self, texts, batch_size=None, max_length=None):
+            return {"dense_vecs": np.stack([vector(t) for t in texts])}
+
+    def fake_answer(prompt: str) -> str:
+        # Merge prompts contain earlier answers, so they name the keys they merge.
+        names = sorted(set(re.findall(r"Key \d", prompt)))
+        if not names:  # a candidate prompt: pick one key by hash
+            names = [f"Key {zlib.crc32(prompt.encode('utf-8')) % 6}"]
+        features = [
+            {
+                "feature_name": n,
+                "feature_description": f"values of {n}",
+                "reason_of_importance": "stub",
+            }
+            for n in names
+        ]
+        text = json.dumps({"features": features}, indent=2)
+        if zlib.crc32(prompt.encode("utf-8")) % 3 == 0:
+            text = "```json\n" + text + "\n```"  # some answers come fenced
+        return text
+
+    calls: list[dict] = []
+
+    def fake_ask(client, prompts, *args, **kwargs):
+        answers = [fake_answer(p) for p in prompts]
+        calls.append({"prompts": list(prompts), "answers": answers})
+        return answers
+
+    original = (objective_mod.BGEM3FlagModel, objective_mod.ask_prompts)
+    objective_mod.BGEM3FlagModel = FakeBGE
+    objective_mod.ask_prompts = fake_ask
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = {
+                "feature_init_prompt_path": str(
+                    official / "prompts" / "explore-keys.txt"
+                ),
+                "feature_agg_prompt_path": str(
+                    official / "prompts" / "reassess-merge.txt"
+                ),
+                "domain_specific_key_save_path": str(Path(tmp) / "final_keys.json"),
+            }
+            labels = objective_mod.cluster_items(
+                descriptions, paths, "0", n_clusters=20
+            )
+            final = initialize_key_per_cluster(
+                None, domain, descriptions, paths, "0", max_chunk_size=4
+            )
+            init_template = Path(paths["feature_init_prompt_path"]).read_text(
+                encoding="utf-8"
+            )
+            reduce_template = Path(paths["feature_agg_prompt_path"]).read_text(
+                encoding="utf-8"
+            )
+    finally:
+        objective_mod.BGEM3FlagModel, objective_mod.ask_prompts = original
+
+    embeddings = np.stack([vector(d) for d in descriptions])
+    oracle = {
+        "dataset_domain": domain,
+        "n_clusters": 20,
+        "max_chunk_size": 4,
+        "descriptions": descriptions,
+        "embeddings": embeddings.tolist(),
+        "cluster_labels": [int(x) for x in labels],
+        "init_template": init_template,
+        "reduce_template": reduce_template,
+        "calls": calls,
+        "final_answer": final,
+        "features": json.loads(strip_markdown_code_fences(final)),
+    }
+    (out / "key_discovery.json").write_text(
+        json.dumps(oracle, indent=2, ensure_ascii=False)
+    )
+
+
+def write_item_profiles(out: Path, official: Path) -> None:
+    """Item subjective profiles: the official function with the LLM stubbed.
+
+    `ask_prompts` is replaced in the official module, so prompt building, the
+    grouping of aspects per item and the JSON parse run as in the official code.
+    """
+    import tempfile
+    import zlib
+
+    import extraction.subjective_profile as subj
+    from extraction.subjective_profile import generate_subjective_profiles
+
+    domain = "Video Games"
+    asins = ["B2", "A1", "B2", "C3", "A1", "B2"]
+    review_text = [
+        ("great mug", "holds heat"),
+        ("bad lid", "leaks"),
+        ("cozy", "warm feel"),
+        ("light cup", "easy to carry"),
+        ("sturdy", "daily use"),
+        ("plain", "fine"),
+    ]
+    reviews = pd.DataFrame(
+        [
+            {
+                "parent_asin": a,
+                "user_id": f"U{i}",
+                "title": t,
+                "text": x,
+            }
+            for i, (a, (t, x)) in enumerate(zip(asins, review_text, strict=True))
+        ]
+    )
+    review_aspects = {i: f"aspect of review {i}" for i in range(len(asins))}
+    objective_rows = [
+        {
+            "parent_asin": "A1",
+            "Brand": "Acme",
+            "Color": "red",
+            "title": "Red Mug",
+            "main_category": "Home",
+            "average_rating": 4.5,
+            "rating_number": 12,
+            "price": 9.99,
+            "store": "Acme",
+        },
+        {
+            "parent_asin": "B2",
+            "Brand": "Bolt",
+            "Color": "blue",
+            "title": "Blue Cup",
+            "main_category": "Home",
+            "average_rating": 3.5,
+            "rating_number": 7,
+            "price": 4.25,
+            "store": "Cupco",
+        },
+        {
+            "parent_asin": "C3",
+            "Brand": "Zed",
+            "Color": "green",
+            "title": "Green Bowl",
+            "main_category": "Kitchen",
+            "average_rating": 4.0,
+            "rating_number": 3,
+            "price": 12.0,
+            "store": "Bowlco",
+        },
+    ]
+    # Every item has reviews. B2 comes first in the file, so sorting matters.
+
+    def fake_answer(prompt: str) -> str:
+        k = zlib.crc32(prompt.encode("utf-8")) % 3
+        profiles = [
+            {
+                "ID": f"P{j + 1}",
+                "Name": f"Trait {k}{j} é",
+                "Description": "a stub trait",
+                "Evidence_Rationale": "This profile is supported by the reviews.",
+            }
+            for j in range(k + 1)
+        ]
+        return json.dumps({"profiles": profiles})
+
+    calls: list[dict] = []
+
+    def fake_ask(client, prompts, *args, **kwargs):
+        answers = [fake_answer(p) for p in prompts]
+        calls.append({"prompts": list(prompts), "answers": answers})
+        return answers
+
+    original = subj.ask_prompts
+    subj.ask_prompts = fake_ask
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = {
+                "subjective_profile_prompt_path": str(
+                    official / "prompts" / "extract-sub.txt"
+                ),
+                "subjective_profiles_save_path": str(Path(tmp) / "subjective.json"),
+            }
+            profiles = generate_subjective_profiles(
+                None,
+                reviews.copy(),
+                review_aspects,
+                domain,
+                pd.DataFrame(objective_rows),
+                paths,
+                chunk_size=8000,
+            )
+            template = Path(paths["subjective_profile_prompt_path"]).read_text(
+                encoding="utf-8"
+            )
+    finally:
+        subj.ask_prompts = original
+
+    oracle = {
+        "dataset_domain": domain,
+        "chunk_size": 8000,
+        "review_asins": asins,
+        "review_aspects": [[i, a] for i, a in review_aspects.items()],
+        "objective_rows": objective_rows,
+        "template": template,
+        "calls": calls,
+        "profiles": profiles,
+    }
+    (out / "item_profiles.json").write_text(
+        json.dumps(oracle, indent=2, ensure_ascii=False)
+    )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--official", type=Path, required=True)
@@ -1388,6 +1634,8 @@ def main() -> None:
     write_selection(args.out, args.official)
     write_split(args.out, args.official)
     write_bge_embeddings(args.out)
+    write_key_discovery(args.out, args.official)
+    write_item_profiles(args.out, args.official)
 
     meta = {
         "python": platform.python_version(),
