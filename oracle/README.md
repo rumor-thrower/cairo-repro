@@ -37,7 +37,31 @@ git -C /path/to/CAIRO checkout aedbce8
 | `metrics.json` | `reranking/metrics.py` (`ndcg_at_k`, `recall_at_k`, `compute_metrics`) | nDCG and Recall at K = 5, 10, 20 |
 | `rank_subjectives.json` | `refinement/construct_history.py` (`rank_subjectives`) | trait order under dot and cosine similarity |
 | `adafs.npz` | `profiler/AdaFS/model.py` (`AdaFS_hard`, eval mode, controller on) | fixed weights (`state/*`), input, scores, top-4 mask |
+| `bge_dense.npz` | `BGEM3FlagModel('BAAI/bge-m3', use_fp16=True)` (`profiler/main.py`) | dense vectors of 8 fixed texts (fp32: fp16 is off on CPU) |
 | `meta.json` | — | library versions and file list |
 
 `adafs.npz` holds the full state dict, so the package can load the same
 weights and check the forward pass without the official code.
+
+## BGE-M3 embedder
+
+`cairo_repro.embedding.BGEM3Embedder` wraps `BGEM3FlagModel` and fits the
+`TextEncoder` protocol, so it can replace `HashEncoder` in `run_profiler`.
+It needs `pip install -r requirements-embed.txt` and the `BAAI/bge-m3` weights.
+
+```python
+from cairo_repro.embedding import BGEM3Embedder
+
+encoder = BGEM3Embedder()  # use_fp16=False; pass True on CUDA like the official code
+vecs = encoder.encode(["text"], batch_size=24, max_length=2048)["dense_vecs"]
+```
+
+`tests/test_bge_embedder.py` skips in the package environment. Run it in the
+oracle environment, which has `FlagEmbedding`:
+
+```bash
+HF_HUB_OFFLINE=1 /path/to/oracle_venv/bin/python -m pytest -s -p no:cacheprovider tests/test_bge_embedder.py
+```
+
+To regenerate only `bge_dense.npz`, call `write_bge_embeddings` alone and add
+the file to `meta.json` by hand, so the other oracle files stay unchanged.

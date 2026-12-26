@@ -14,8 +14,8 @@ official `prompts/` folder, so the real templates are used.
 
 Users are drawn among those with at least `--min-interactions` reviews, with a
 fixed seed. Their reviews and the metadata of the items they touched are written
-to `--out`. The LLM and the embedder are the offline stubs, so the numbers show
-the wiring works, not the quality of the profiles.
+to `--out`. `--llm` and `--embedder` pick the LLM and the embedder; the
+defaults are offline stubs, so their numbers show wiring only.
 
 After the profiler, the reranking stage runs once per user with a test pair
 (stage `rerank`, same `--llm` switch, same `--max-llm-calls` cap). Its candidates
@@ -263,6 +263,12 @@ def main() -> None:
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--llm", choices=["stub", "openai"], default="stub")
+    ap.add_argument(
+        "--embedder",
+        choices=["stub", "bge"],
+        default="stub",
+        help="bge needs requirements-embed.txt and the cached BAAI/bge-m3 model",
+    )
     ap.add_argument("--openai-model", default="gpt-4o-mini")
     ap.add_argument("--max-llm-calls", type=int, default=1200)
     ap.add_argument(
@@ -326,7 +332,12 @@ def main() -> None:
         search_epochs=2,
     )
     interactions = reviews[["user_id", "parent_asin", "timestamp"]]
-    encoder = HashEncoder()
+    if args.embedder == "bge":
+        from cairo_repro.embedding import BGEM3Embedder
+
+        encoder = BGEM3Embedder()
+    else:
+        encoder = HashEncoder()
     result = run_profiler(
         interactions,
         meta,
