@@ -14,7 +14,7 @@ it needs candidates and traits that the profiler does not produce.
 Keys come from `config.keys`. They are either given, or discovered with
 `key_discovery.py` and applied with `config_with_keys`. Subjective traits come
 from `item_profile.py` (`profile_items`) when `config.templates.subjective` is set.
-Not ported: the reranking candidates (BPR-MF candidate generation). The LLM and
+Reranking candidates come from `bpr.py` (BPR-MF top-50). The LLM and
 the embedder are injected, so nothing here calls a network. Clustering for key
 discovery takes embeddings from the caller (BGE-M3 in the official code).
 
@@ -668,6 +668,71 @@ class RerankResult:
     metrics: dict[str, float]
 
 
+def _rerank_row(
+    s: RerankSample,
+    answer: str | None,
+    gt: str,
+    events: EventLog | None,
+) -> tuple[dict[str, Any], int | None]:
+    """Turn one user's answer into its result row and rank.
+
+    The rank is `None` unless the status is `ok`. A failed or unparseable answer
+    is logged to `events` when one is given.
+    """
+    ranking = [] if answer is None else parse_ranking(answer, s.candidates)
+    if answer is None:
+        status = "call_failed"
+    elif not ranking:
+        status = "unparseable"
+    else:
+        status = "ok"
+    row: dict[str, Any] = {
+        "user_id": s.user_id,
+        "gt_asin": gt,
+        "shown_order": list(s.candidates),
+        "status": status,
+        "ranking": ranking,
+        "gt_listed": gt in ranking,
+        "gt_rank": None,
+        "metrics": None,
+    }
+    if status != "ok":
+        if events is not None:
+            events.record("rerank", status, user_id=s.user_id, gt_asin=gt)
+        return row, None
+    rank = gt_rank(ranking, gt, len(s.candidates))
+    row["gt_rank"] = rank
+    row["metrics"] = compute_metrics([rank])
+    return row, rank
+
+
+def _rerank_meta(
+    config: PipelineConfig,
+    s: RerankSample,
+    gt_asin: str,
+    prompt: str,
+    spans: Mapping[str, Span],
+) -> dict[str, Any]:
+    """Meta of one rerank call: its ids, its candidates and its prompt's segments."""
+    return {
+        "user_id": s.user_id,
+        "gt_asin": gt_asin,
+        "candidates": list(s.candidates),
+        "segments": [
+            *_base_segments(config, "rerank", prompt, spans),
+            *_recorded(
+                prompt,
+                spans,
+                [
+                    ("user_profile", f"profile of user {s.user_id}"),
+                    ("history", "sample.history"),
+                    ("candidates", "sample.candidates"),
+                ],
+            ),
+        ],
+    }
+
+
 def run_rerank(
     samples: Sequence[RerankSample],
     gold: Mapping[str, str],
@@ -710,25 +775,7 @@ def run_rerank(
             template, {**parts, **domain}, profile
         )
         prompts.append(prompt)
-        metas.append(
-            {
-                "user_id": s.user_id,
-                "gt_asin": gold[s.user_id],
-                "candidates": list(s.candidates),
-                "segments": [
-                    *_base_segments(config, "rerank", prompt, spans),
-                    *_recorded(
-                        prompt,
-                        spans,
-                        [
-                            ("user_profile", f"profile of user {s.user_id}"),
-                            ("history", "sample.history"),
-                            ("candidates", "sample.candidates"),
-                        ],
-                    ),
-                ],
-            }
-        )
+        metas.append(_rerank_meta(config, s, gold[s.user_id], prompt, spans))
 
     answers: list[str | None] = []
     for sl in chunk_slices(len(prompts), config.chunk_size):
@@ -737,30 +784,8 @@ def run_rerank(
     rows: list[dict[str, Any]] = []
     ranks: list[int] = []
     for s, answer in zip(samples, answers, strict=True):
-        gt = gold[s.user_id]
-        ranking = [] if answer is None else parse_ranking(answer, s.candidates)
-        if answer is None:
-            status = "call_failed"
-        elif not ranking:
-            status = "unparseable"
-        else:
-            status = "ok"
-        row: dict[str, Any] = {
-            "user_id": s.user_id,
-            "gt_asin": gt,
-            "shown_order": list(s.candidates),
-            "status": status,
-            "ranking": ranking,
-            "gt_listed": gt in ranking,
-            "gt_rank": None,
-            "metrics": None,
-        }
-        if status == "ok":
-            rank = gt_rank(ranking, gt, len(s.candidates))
-            ranks.append(rank)
-            row["gt_rank"] = rank
-            row["metrics"] = compute_metrics([rank])
-        elif events is not None:
-            events.record("rerank", status, user_id=s.user_id, gt_asin=gt)
+        row, rank = _rerank_row(s, answer, gold[s.user_id], events)
         rows.append(row)
+        if rank is not None:
+            ranks.append(rank)
     return RerankResult(rows=rows, metrics=compute_metrics(ranks))

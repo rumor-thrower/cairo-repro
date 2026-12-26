@@ -51,6 +51,25 @@ class Subjective:
     related_features: Sequence[str] = ()
 
 
+def subjectives_from_rows(rows: Sequence[Mapping[str, object]]) -> list[Subjective]:
+    """`Subjective` traits from the rows of `subjective_rows` (`result.subjective`).
+
+    The model-given `ID` can repeat across items, so `trait_id` is the item's
+    ASIN, the ID and the row index; it is unique within the list. A row whose
+    name or description is missing (JSON null) is kept with an empty string.
+    """
+    return [
+        Subjective(
+            trait_id=f"{row['parent_asin']}-{row.get('ID')}-{i}",
+            parent_asin=str(row["parent_asin"]),
+            name=str(row.get("name") or ""),
+            description=str(row.get("description") or ""),
+            embedding=[float(x) for x in row["embedding"]],  # type: ignore[attr-defined]
+        )
+        for i, row in enumerate(rows)
+    ]
+
+
 @dataclass(frozen=True)
 class RerankSample:
     user_id: str

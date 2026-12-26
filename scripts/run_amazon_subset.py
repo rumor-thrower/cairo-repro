@@ -19,8 +19,9 @@ defaults are offline stubs, so their numbers show wiring only.
 
 After the profiler, the reranking stage runs once per user with a test pair
 (stage `rerank`, same `--llm` switch, same `--max-llm-calls` cap). Its candidates
-and traits are TEMPORARY inputs from `temp_rerank_inputs`. They check the wiring
-only: the numbers cannot be compared with the paper's.
+come from BPR-MF (`build_rerank_inputs`) and its traits from the profiler's subjective
+profiles (`--discover`). The candidate rule is our own, so the numbers cannot be
+compared with the paper's.
 """
 
 from __future__ import annotations
@@ -40,7 +41,8 @@ from typing import Any
 import pandas as pd
 
 from cairo_repro.artifacts import write_artifacts, write_rerank_artifact
-from cairo_repro.dataset import negative_pool
+from cairo_repro.bpr import fit_bpr, rerank_candidates
+from cairo_repro.dataset import split_interactions
 from cairo_repro.events import EventLog
 from cairo_repro.key_discovery import discover_keys
 from cairo_repro.pipeline import (
@@ -52,7 +54,12 @@ from cairo_repro.pipeline import (
     run_profiler,
     run_rerank,
 )
-from cairo_repro.rerank import Objectives, RerankInputs, RerankSample, Subjective
+from cairo_repro.rerank import (
+    Objectives,
+    RerankInputs,
+    RerankSample,
+    subjectives_from_rows,
+)
 from cairo_repro.stubs import HashEncoder, StubClient
 
 # 19 negatives and the ground truth make 20 candidates, as the official prompt says.
@@ -183,25 +190,29 @@ def _embed(encoder, texts: list[str]) -> list[list[float]]:
     return encoder.encode(texts)["dense_vecs"].tolist() if texts else []
 
 
-def temp_rerank_inputs(
+def build_rerank_inputs(
     interactions: pd.DataFrame,
     meta: Sequence[dict[str, Any]],
     result: PipelineResult,
     encoder,
     seed: int,
 ) -> tuple[list[RerankSample], dict[str, str], RerankInputs, int]:
-    """TEMPORARY candidates and traits, for checking the reranking wiring only.
+    """Candidates from BPR-MF and the subjective traits of the profiler run.
 
-    The paper's numbers cannot be compared with anything produced here. The rules:
+    The candidates are a reproduction-side choice (see the design doc, O5), so the
+    numbers cannot be compared with the paper's. The rules:
       * Ground truth: each user's last interaction, the test pair as in
         `split_interactions`. History: the user's earlier interactions, in order.
-      * Candidates: the ground truth plus 19 items drawn at random, with
-        `random.Random(seed)`, from the items the user never interacted with
-        (`negative_pool`). The list is then shuffled. Users with fewer than 19
-        such items are skipped. The official method takes these from the BPR-MF
-        top-50 of unobserved items; BPR-MF is not ported.
-      * Traits: one placeholder trait per item, named "stub trait". Its embedding
-        and the user's embedding come from the same encoder as the profiles.
+      * Candidates: BPR-MF is trained on the training split only (`fit_bpr`).
+        The candidates are the ground truth plus 19 items drawn with
+        `random.Random(seed)` from the top-50 unobserved items of that model
+        (`rerank_candidates`). "Observed" means any interaction of the user, as
+        in the official sample. The list is then shuffled. Users without enough
+        such items, or without training rows, are skipped.
+      * Traits: the subjective profiles of `result.subjective` (made when the
+        profiler runs with `--discover`), with the embeddings the profiler gave
+        them. Without `--discover` there are none, and no trait line is shown.
+        The user's embedding comes from the same encoder as the profiles.
       * Masks: the profiler's selection, which covers test pairs only. Other
         items therefore show their title alone.
 
@@ -209,7 +220,9 @@ def temp_rerank_inputs(
     """
     known = {m["parent_asin"] for m in meta}
     interactions = interactions[interactions["parent_asin"].isin(known)]
-    pool = negative_pool(interactions)
+    train, _, _ = split_interactions(interactions)
+    items = sorted(known)
+    bpr = fit_bpr(train, items, seed=seed)
     rng = random.Random(seed)
     samples: list[RerankSample] = []
     gold: dict[str, str] = {}
@@ -218,27 +231,29 @@ def temp_rerank_inputs(
         "user_id", sort=True
     ):
         *history, target = frame["parent_asin"].tolist()
-        negatives = pool.get(user, [])
-        if len(negatives) < RERANK_NEGATIVES:
+        if user not in bpr:
             skipped += 1
             continue
-        candidates = [target, *rng.sample(negatives, RERANK_NEGATIVES)]
-        rng.shuffle(candidates)
+        candidates = rerank_candidates(
+            bpr,
+            user,
+            set(frame["parent_asin"]),
+            target,
+            rng,
+            n_negatives=RERANK_NEGATIVES,
+        )
+        if candidates is None:
+            skipped += 1
+            continue
         samples.append(RerankSample(user, history, candidates))
         gold[user] = target
 
-    asins = [m["parent_asin"] for m in meta]
-    traits = _embed(encoder, [f"stub trait; placeholder for {a}" for a in asins])
-    subjectives = [
-        Subjective(
-            trait_id=f"{a}-stub",
-            parent_asin=a,
-            name="stub trait",
-            description=f"placeholder for {a}",
-            embedding=vec,
+    subjectives = subjectives_from_rows(result.subjective)
+    if not subjectives:
+        print(
+            "warning: no subjective traits (run with --discover); reranking prompts "
+            "will carry no trait lines"
         )
-        for a, vec in zip(asins, traits, strict=True)
-    ]
     users = list(result.profile_trace.texts)
     user_vecs = _embed(encoder, [result.profile_trace.texts[u] for u in users])
     columns = sorted({k for o in result.objectives for k in o} - {"parent_asin"})
@@ -262,7 +277,7 @@ def read_jsonl(path: Path):
                 yield json.loads(line)
 
 
-def main() -> None:
+def _build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser()
     ap.add_argument("--raw", type=Path, required=True)
     ap.add_argument("--category", default="Video_Games")
@@ -300,7 +315,11 @@ def main() -> None:
         default=time.strftime("%Y%m%dT%H%M%S"),
         help="tag written to every LLM log line (default: start time)",
     )
-    args = ap.parse_args()
+    return ap
+
+
+def main() -> None:
+    args = _build_parser().parse_args()
     if args.prompts_dir and args.llm != "openai":
         sys.exit("--prompts-dir needs --llm openai: the stub matches its own templates")
     if args.discover:
@@ -397,7 +416,7 @@ def main() -> None:
     artifacts = write_artifacts(result, reviews, args.out)
     print(f"artifacts: {artifacts}")
 
-    samples, gold, rerank_inputs, skipped = temp_rerank_inputs(
+    samples, gold, rerank_inputs, skipped = build_rerank_inputs(
         interactions, meta, result, encoder, args.seed
     )
     rerank = run_rerank(
@@ -415,7 +434,7 @@ def main() -> None:
         f"rerank: {len(samples)} users ranked, {skipped} skipped (too few "
         f"unobserved items); statuses {dict(statuses)}; artifact: {rerank_path}"
     )
-    print(f"rerank metrics (temporary candidates, not the paper's): {rerank.metrics}")
+    print(f"rerank metrics (own BPR-MF candidates, not the paper's): {rerank.metrics}")
     kinds = Counter()
     if events.path is not None and events.path.exists():
         kinds = Counter(json.loads(line)["kind"] for line in events.path.open())
