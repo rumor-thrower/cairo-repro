@@ -1,1 +1,5 @@
 FlagEmbedding==1.3.5
+# FlagEmbedding 1.3.5 fails to import with transformers 5.x and datasets 4.x
+transformers==4.49.0
+sentence-transformers==3.4.1
+datasets<4
