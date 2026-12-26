@@ -110,44 +110,6 @@ def _title(inputs: RerankInputs, asin: str) -> str:
     return str(inputs.item_meta.get(asin, {}).get("title", asin))
 
 
-def _top_trait(inputs: RerankInputs, user_id: str, asin: str) -> Subjective | None:
-    """Most similar trait to the user by dot product, or None if none is usable."""
-    if user_id not in inputs.user_embeddings:
-        return None
-    traits = [t for t in inputs.subjectives if t.parent_asin == asin]
-    if not traits:
-        return None
-    ranked = rank_traits(
-        inputs.user_embeddings[user_id],
-        [(t.trait_id, t.embedding) for t in traits],
-        "dot",
-    )
-    return next(t for t in traits if t.trait_id == ranked[0])
-
-
-def _trait_texts(
-    inputs: RerankInputs,
-    user_id: str,
-    asin: str,
-    subjective: str,
-    rng: random.Random | None,
-) -> list[str]:
-    """Trait texts shown for one item under the `subjective` ablation; empty if none.
-
-    The `random` ablation draws one trait from `rng`, and only if the item has traits.
-    """
-    traits = [t for t in inputs.subjectives if t.parent_asin == asin]
-    if subjective == "selection":
-        top = _top_trait(inputs, user_id, asin)
-        return [f"{top.name}; {top.description}"] if top is not None else []
-    if not traits:
-        return []
-    if subjective == "random":
-        pick = _require_rng(rng).choice(traits)
-        return [f"{pick.name}; {pick.description}"]
-    return [f"{t.name}; {t.description}" for t in traits]
-
-
 def _subjective_texts(
     inputs: RerankInputs,
     user_id: str,
@@ -159,14 +121,42 @@ def _subjective_texts(
 
     Random draws happen first, one per item with traits, in the order of `asins`.
     """
+
+    def top_trait(asin: str) -> Subjective | None:
+        """Most similar trait to the user by dot product, or None if none is usable."""
+        if user_id not in inputs.user_embeddings:
+            return None
+        traits = [t for t in inputs.subjectives if t.parent_asin == asin]
+        if not traits:
+            return None
+        ranked = rank_traits(
+            inputs.user_embeddings[user_id],
+            [(t.trait_id, t.embedding) for t in traits],
+            "dot",
+        )
+        return next(t for t in traits if t.trait_id == ranked[0])
+
+    def trait_texts(asin: str) -> list[str]:
+        """Trait texts for one item under the `subjective` ablation; [] if none."""
+        traits = [t for t in inputs.subjectives if t.parent_asin == asin]
+        if opts.subjective == "selection":
+            top = top_trait(asin)
+            return [f"{top.name}; {top.description}"] if top is not None else []
+        if not traits:
+            return []
+        if opts.subjective == "random":
+            pick = _require_rng(rng).choice(traits)
+            return [f"{pick.name}; {pick.description}"]
+        return [f"{t.name}; {t.description}" for t in traits]
+
     texts: dict[str, list[str]] = {}
     related: dict[str, list[str]] = {}
     for asin in asins:
-        lines = _trait_texts(inputs, user_id, asin, opts.subjective, rng)
+        lines = trait_texts(asin)
         if lines:
             texts[asin] = lines
         if opts.subjective == "selection" and opts.obj_for_sub:
-            top = _top_trait(inputs, user_id, asin)
+            top = top_trait(asin)
             if top is not None:
                 related[asin] = list(top.related_features)
     return texts, related
