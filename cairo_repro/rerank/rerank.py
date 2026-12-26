@@ -25,7 +25,8 @@ META_FEATURES = ("price", "average_rating", "rating_number")
 OBJ_SKIP_COLS = frozenset({"parent_asin", "title"})
 RANDOM_OBJECTIVE_COUNT = 5
 NO_TRAIT = "N/A"
-TRAIT_LINE = '"Feature that can appeal to the user": "{}"'
+TRAIT_KEY = "Feature that can appeal to the user"
+TRAIT_LINE = f'"{TRAIT_KEY}": "{{}}"'
 OBJECTIVE_MODES = ("selection", "random", "all", "raw")
 SUBJECTIVE_MODES = ("selection", "random", "all")
 
@@ -213,6 +214,34 @@ def _item_block(parts: Mapping[str, str], asin: str, texts: Sequence[str]) -> st
     sub_lines = "\n".join(TRAIT_LINE.format(t) for t in (texts or [NO_TRAIT]))
     inner = "{\n" + f'"parent_asin": "{asin}"\n' + obj_lines + "\n" + sub_lines + "\n}"
     return f'"{asin}": {inner}'
+
+
+@dataclass(frozen=True)
+class ItemFields:
+    """The two parts of one item block: `Feature -> value` lines and trait texts.
+    `traits` may be empty, in which case the block shows `NO_TRAIT`."""
+
+    objective: Mapping[str, str]
+    traits: Sequence[str]
+
+
+def item_fields(
+    inputs: RerankInputs,
+    user_id: str,
+    asin: str,
+    options: PromptOptions = PromptOptions(),
+    rng: random.Random | None = None,
+) -> ItemFields:
+    """The parts of one item's block for one user, as `rerank_parts` builds them for
+    a sample whose only item is `asin`. Random ablations draw from `rng` as there."""
+    texts, related = _subjective_texts(inputs, user_id, [asin], options, rng)
+    parts = _objective_parts(inputs, user_id, asin, options, related.get(asin, []), rng)
+    return ItemFields(parts, tuple(texts.get(asin, [])))
+
+
+def item_block(fields: ItemFields, asin: str) -> str:
+    """The block text for `fields`, the same text `rerank_parts` writes for `asin`."""
+    return _item_block(fields.objective, asin, fields.traits)
 
 
 def build_rerank_prompt(

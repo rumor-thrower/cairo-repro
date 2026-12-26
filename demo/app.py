@@ -8,14 +8,13 @@ runs the online stage for one user. No LLM or embedding model runs in the app.
 from __future__ import annotations
 
 import functools
-import re
 from pathlib import Path
 
 import gradio as gr
 
 from cairo_repro.output.index import load_index
 from cairo_repro.pipeline.online import filter_user
-from cairo_repro.rerank.rerank import TRAIT_LINE
+from cairo_repro.rerank.rerank import NO_TRAIT, ItemFields
 
 INDEX = load_index(Path(__file__).resolve().parent / "index")
 RUN = INDEX.manifest["run"]
@@ -229,29 +228,23 @@ def _rerank_tab():
 
 # --- Compare -------------------------------------------------------------------------
 
-# `"key": "value"` lines of an item block, as `rerank_parts` writes them.
-_BLOCK_LINE = re.compile(r'^"([^"]+)": "(.*)"$')
-_TRAIT_KEY = TRAIT_LINE.split('"')[1]
-
 
 def _md_cell(text: str) -> str:
     """One Markdown table cell: no pipes, no line breaks."""
     return text.replace("|", "\\|").replace("\n", "<br>")
 
 
-def _item_profile(block: str) -> str:
+def _item_profile(fields: ItemFields | None) -> str:
     """The item block as a cell: features kept by AdaFS, then the user's trait."""
-    lines = []
-    for line in block.splitlines():
-        m = _BLOCK_LINE.match(line.strip())
-        if not m or m.group(1) in ("parent_asin", "Title"):
-            continue
-        key, value = m.groups()
-        if key == _TRAIT_KEY:
-            lines.append(f"**User-specific trait**: {value}")
-        else:
-            lines.append(f"• **{key}**: {value}")
-    return "\n".join(lines) or "_(no features kept)_"
+    if fields is None:
+        return "_(no features kept)_"
+    lines = [
+        f"• **{key}**: {value}"
+        for key, value in fields.objective.items()
+        if key not in ("parent_asin", "Title")
+    ]
+    lines += [f"**User-specific trait**: {t}" for t in fields.traits or [NO_TRAIT]]
+    return "\n".join(lines)
 
 
 def _rank_cell(asin: str, is_candidate: bool, row: dict) -> str:
@@ -276,9 +269,9 @@ def default_users(asin: str) -> list[str]:
     users = USERS_OF_ITEM.get(asin, [])
     if not users:
         return []
-    first = _item_profile(show_block(users[0], asin))
+    first = _item_profile(_cached_filter(users[0]).fields.get(asin))
     for other in users[1:]:
-        if _item_profile(show_block(other, asin)) != first:
+        if _item_profile(_cached_filter(other).fields.get(asin)) != first:
             return [users[0], other]
     return users[:2]
 
@@ -302,7 +295,7 @@ def run_compare(asin: str, user_ids: list[str]) -> str:
         ],
         [
             "**CAIRO item profile** (features kept by AdaFS, trait of this user)",
-            *[_md_cell(_item_profile(f.blocks.get(asin, ""))) for f in cases],
+            *[_md_cell(_item_profile(f.fields.get(asin))) for f in cases],
         ],
         [
             "**Rank** (reranking)",

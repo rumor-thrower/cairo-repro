@@ -20,7 +20,7 @@ from dataclasses import dataclass, field, replace
 
 from cairo_repro.model.selection import select_objectives
 from cairo_repro.output.index import OfflineIndex
-from cairo_repro.rerank.rerank import PromptOptions, RerankSample, rerank_parts
+from cairo_repro.rerank.rerank import ItemFields, item_block, item_fields
 
 
 @dataclass(frozen=True)
@@ -30,6 +30,8 @@ class OnlineFilter:
     features: Mapping[str, list[str]]
     # asin -> the item block of the prompt (title, kept features, chosen trait)
     blocks: Mapping[str, str]
+    # asin -> the same block as structured parts (`blocks` is its text)
+    fields: Mapping[str, ItemFields]
     candidates: list[str]
     gold: str
     seconds: float
@@ -57,18 +59,15 @@ def filter_user(index: OfflineIndex, user_id: str) -> OnlineFilter:
         index.numeric_names,
     )
     inputs = replace(index.inputs, masks=masks)
-    blocks = {
-        asin: rerank_parts(RerankSample(user_id, (), (asin,)), inputs, PromptOptions())[
-            "candidates"
-        ]
-        for asin in asins
-    }
+    fields = {asin: item_fields(inputs, user_id, asin) for asin in asins}
+    blocks = {asin: item_block(fields[asin], asin) for asin in asins}
     seconds = time.perf_counter() - start
 
     return OnlineFilter(
         user_id=user_id,
         features=masks.get(user_id, {}),
         blocks=blocks,
+        fields=fields,
         candidates=list(sample.candidates),
         gold=index.gold[user_id],
         seconds=seconds,
