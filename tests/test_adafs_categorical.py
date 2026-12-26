@@ -23,7 +23,6 @@ def loaded(oracle_dir):
         if name.startswith("state/")
     }
     model.load_state_dict(state, strict=True)
-    model.stage = 1
     model.eval()
     return model, data
 
@@ -34,6 +33,7 @@ def test_forward_matches_official_with_categorical(loaded):
         scores, mask = model(
             cat_field=torch.from_numpy(data["cat"]),
             vec_field=torch.from_numpy(data["vec"]),
+            stage=1,
         )
     np.testing.assert_allclose(scores.numpy(), data["scores"], atol=1e-6)
     np.testing.assert_allclose(mask.numpy(), data["mask"], atol=1e-6)
@@ -45,6 +45,7 @@ def test_mask_covers_categorical_and_vector_fields(loaded):
         _, mask = model(
             cat_field=torch.from_numpy(data["cat"]),
             vec_field=torch.from_numpy(data["vec"]),
+            stage=1,
         )
     assert mask.shape == (4, 8)  # 2 categorical + 6 vector
     assert ((mask > 0).sum(dim=1) == 4).all()

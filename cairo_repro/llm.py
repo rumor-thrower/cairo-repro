@@ -1,0 +1,79 @@
+"""Adapter from an OpenAI-style chat client to the pipeline's `ChatModel`.
+
+The pipeline calls `complete(prompts)` and expects one answer per prompt, or
+None for a failed call. By default this adapter sends one request per prompt,
+in order, the way the official `ask_prompts_sequential` does, with the same
+defaults (`gpt-4o-mini`, temperature 1.0, 6000 max tokens). `max_workers` > 1
+runs the requests concurrently; answers still come back in prompt order.
+
+The client is passed in, so the package needs no OpenAI dependency. Nothing
+here calls the network unless the caller passes a real client.
+
+Deviation: the official code returns the string "Error: ..." on failure. This
+adapter returns None and warns, so the pipeline can skip the item.
+"""
+
+from __future__ import annotations
+
+import warnings
+from concurrent.futures import ThreadPoolExecutor
+from typing import Any
+
+
+class OpenAIChat:
+    def __init__(
+        self,
+        client: Any,
+        model: str = "gpt-4o-mini",
+        *,
+        temperature: float = 1.0,
+        max_tokens: int = 6000,
+        json_object: bool = False,
+        system_message: str | None = None,
+        max_workers: int = 1,
+    ):
+        if max_workers < 1:
+            raise ValueError("max_workers must be at least 1")
+        self.client = client
+        self.model = model
+        self.temperature = temperature
+        self.max_tokens = max_tokens
+        self.json_object = json_object
+        self.system_message = system_message
+        self.max_workers = max_workers
+
+    def complete(self, prompts: list[str]) -> list[str | None]:
+        """One answer per prompt, in prompt order.
+
+        With `max_workers` > 1 the requests run on a thread pool. `map` keeps
+        the order of the answers, so the caller sees the same list either way.
+        """
+        if self.max_workers == 1 or len(prompts) <= 1:
+            out = [self._ask(p) for p in prompts]
+        else:
+            with ThreadPoolExecutor(max_workers=self.max_workers) as pool:
+                out = list(pool.map(self._ask, prompts))
+        failed = sum(answer is None for answer in out)
+        if failed:
+            warnings.warn(f"{failed} of {len(prompts)} LLM calls failed")
+        return out
+
+    def _ask(self, prompt: str) -> str | None:
+        messages = []
+        if self.system_message:
+            messages.append({"role": "system", "content": self.system_message})
+        messages.append({"role": "user", "content": prompt})
+        kwargs: dict[str, Any] = {
+            "model": self.model,
+            "messages": messages,
+            "max_tokens": self.max_tokens,
+            "temperature": self.temperature,
+        }
+        if self.json_object:
+            kwargs["response_format"] = {"type": "json_object"}
+        try:
+            resp = self.client.chat.completions.create(**kwargs)
+            return resp.choices[0].message.content
+        except Exception as exc:  # the SDK raises several error types
+            warnings.warn(f"LLM call failed: {exc}")
+            return None

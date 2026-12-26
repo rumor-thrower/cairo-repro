@@ -15,9 +15,13 @@ import numpy as np
 import pandas as pd
 import torch
 
-from cairo_repro.adafs import AdaFSHard
-
-PLACEHOLDER_CATEGORICAL = ("user_id", "parent_asin")
+from cairo_repro.adafs import SEARCH, AdaFSHard
+from cairo_repro.model_inputs import (
+    ID_COLUMNS,
+    USER_VECTOR,
+    entity_tables,
+    gather_rows,
+)
 
 
 def select_objectives(
@@ -45,51 +49,37 @@ def select_objectives(
             f"user_ids and item_ids must have the same length, "
             f"got {len(user_ids)} and {len(item_ids)}"
         )
+    if tuple(categorical_order[:2]) != ID_COLUMNS or vector_order[0] != USER_VECTOR:
+        raise ValueError(
+            f"orders must start with {ID_COLUMNS} and {USER_VECTOR!r}, "
+            "the layout of `cairo_repro.model_inputs`"
+        )
     device = device or torch.device("cpu")
     pairs = list(dict.fromkeys(zip(user_ids, item_ids)))
 
-    table = item_table.set_index("parent_asin", drop=False)
-    missing = {asin for _, asin in pairs if asin not in table.index}
+    tables = entity_tables(
+        item_table, user_profiles, categorical_order[2:], vector_order[1:]
+    )
+    user_pos = tables.user_index.get_indexer([u for u, _ in pairs])
+    if (user_pos < 0).any():
+        uid = pairs[int(np.argmax(user_pos < 0))][0]
+        raise ValueError(f"User {uid} not found in user_profiles")
+    item_pos = tables.item_index.get_indexer([a for _, a in pairs])
+    missing = {asin for (_, asin), p in zip(pairs, item_pos) if p < 0}
     if missing:
         warnings.warn(f"ASINs not found in encoded item table: {sorted(missing)}")
 
-    emb_by_user: dict[str, np.ndarray] = {}
-    for uid in {u for u, _ in pairs}:
-        rows = user_profiles.loc[user_profiles["user_id"] == uid]
-        if rows.empty:
-            raise ValueError(f"User {uid} not found in user_profiles")
-        emb_by_user[uid] = np.asarray(rows.iloc[0]["embedding"], dtype=np.float32)
-
-    kept: list[tuple[str, str]] = []
-    cat_rows: list[list[int]] = []
-    vec_rows: list[np.ndarray] = []
-    for uid, asin in pairs:
-        if asin in missing:
-            continue
-        item = table.loc[asin]
-        cat_rows.append(
-            [
-                0 if name in PLACEHOLDER_CATEGORICAL else int(item[name])
-                for name in categorical_order
-            ]
-        )
-        vec_rows.append(
-            np.stack(
-                [
-                    emb_by_user[uid]
-                    if name == "user_profile"
-                    else np.asarray(item[name], dtype=np.float32)
-                    for name in vector_order
-                ]
-            )
-        )
-        kept.append((uid, asin))
-
+    keep = item_pos >= 0
+    kept = [pair for pair, k in zip(pairs, keep) if k]
     if not kept:
         return {}
 
-    cat_all = torch.tensor(cat_rows, dtype=torch.long)
-    vec_all = torch.from_numpy(np.stack(vec_rows))
+    # The mask is only read for item-level features, so the user and ASIN
+    # columns are placeholders (0), as in the official code.
+    id_cols = np.zeros((len(kept), len(ID_COLUMNS)), dtype=np.int64)
+    cat_np, vec_np = gather_rows(tables, user_pos[keep], item_pos[keep], id_cols)
+    cat_all = torch.from_numpy(cat_np)
+    vec_all = torch.from_numpy(vec_np)
     masks: list[torch.Tensor] = []
     model.eval()
     with torch.no_grad():
@@ -98,9 +88,10 @@ def select_objectives(
             _, mask = model(
                 cat_field=cat_all[start:stop].to(device),
                 vec_field=vec_all[start:stop].to(device),
+                stage=SEARCH,
             )
             if mask is None:
-                raise ValueError("model gave no mask: set stage = 1 with controller on")
+                raise ValueError("model gave no mask: the controller is off")
             masks.append(mask.cpu())
     all_masks = torch.cat(masks, dim=0)
 

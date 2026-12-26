@@ -80,6 +80,11 @@ def kmax_pooling(x: torch.Tensor, k: int) -> tuple[torch.Tensor, torch.Tensor]:
     return index, x.gather(1, index)
 
 
+# Official stage convention (-1 = not set); the mask is only produced in SEARCH.
+PRETRAIN = 0
+SEARCH = 1
+
+
 class AdaFSHard(nn.Module):
     """AdaFS with hard top-k masking over categorical and vector features."""
 
@@ -106,8 +111,6 @@ class AdaFSHard(nn.Module):
         self.use_weight = use_weight
         self.re_weight = re_weight
         self.use_controller = controller
-        # Official convention: -1 = not set, 0 = pretrain, 1 = search (mask applied).
-        self.stage = -1
         if self.num_cat > 0:
             self.emb = EMB(categorical_field_dims, embed_dim)
         self.vec_projections = nn.ModuleList(
@@ -125,8 +128,14 @@ class AdaFSHard(nn.Module):
         self,
         cat_field: torch.Tensor | None = None,
         vec_field: torch.Tensor | None = None,
+        stage: int = -1,
     ) -> tuple[torch.Tensor, torch.Tensor | None]:
-        """Returns (scores, mask). mask is None unless controller on and stage == 1."""
+        """Returns (scores, mask).
+
+        `stage` follows the official convention: -1 = not set, 0 = pretrain,
+        1 = search. The mask is returned only when the controller is on and
+        `stage == 1`. Callers pass it on every call; nothing is stored on the model.
+        """
         features = []
         if cat_field is not None and self.num_cat > 0:
             features.append(self.emb(cat_field.long()))
@@ -139,7 +148,7 @@ class AdaFSHard(nn.Module):
         field = self.BN(field)
 
         mask = None
-        if self.use_controller and self.stage == 1:
+        if self.use_controller and stage == SEARCH:
             weight = self.controller(field)
             index, kw = kmax_pooling(weight, self.k)
             if self.re_weight:

@@ -9,18 +9,11 @@ import torch
 
 from cairo_repro.adafs import AdaFSHard
 from cairo_repro.selection import select_objectives
+from cairo_repro.stubs import OracleEncoder
 from cairo_repro.text_features import (
     encode_text_feature_list,
     null_text_embedding,
 )
-
-
-class OracleEncoder:
-    """Same stub as `write_selection` in oracle/generate_oracle.py."""
-
-    def encode(self, texts, **kwargs):
-        vecs = [[float(len(t)), float(sum(map(ord, t)) % 97), 1.0] for t in texts]
-        return {"dense_vecs": np.array(vecs, dtype=np.float32)}
 
 
 @pytest.fixture(scope="module")
@@ -61,8 +54,6 @@ def test_select_objectives_matches_official(sel, oracle_dir):
     )
     state = np.load(oracle_dir / "selection.npz")
     model.load_state_dict({k: torch.from_numpy(state[k]) for k in state.files})
-    model.stage = 1
-
     table = pd.DataFrame(sel["encoded_rows"])
     profiles = pd.DataFrame(
         [{"user_id": u, "embedding": e} for u, e in sel["user_profiles"].items()]
