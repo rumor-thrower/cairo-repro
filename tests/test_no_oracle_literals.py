@@ -56,6 +56,8 @@ def _distinctive_floats(values) -> set[float]:
 
 
 def oracle_literals() -> tuple[set[str], set[float]]:
+    if not ORACLE.is_dir():
+        pytest.skip(f"oracle data not present at {ORACLE}")
     strings: set[str] = set()
     floats: set[float] = set()
     for path in sorted(ORACLE.glob("*.json")):

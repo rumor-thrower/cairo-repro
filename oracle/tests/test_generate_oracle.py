@@ -25,6 +25,10 @@ ORACLE_DIR = Path(__file__).resolve().parents[1]
 DATA_DIR = ORACLE_DIR / "data"
 sys.path.insert(0, str(ORACLE_DIR))
 
+# `oracle/data` is not tracked in git. Without it there is nothing to compare.
+if not DATA_DIR.is_dir():
+    pytest.skip(f"oracle data not present at {DATA_DIR}", allow_module_level=True)
+
 
 def _load_json(name: str):
     return json.loads((DATA_DIR / name).read_text())

@@ -6,9 +6,19 @@ import pytest
 ORACLE_DIR = Path(__file__).resolve().parents[1] / "oracle" / "data"
 
 
+def require_oracle_dir() -> Path:
+    """Skip the calling test when the oracle files are not checked out.
+
+    `oracle/data` is not tracked in git, so a fresh clone has none of it.
+    """
+    if not ORACLE_DIR.is_dir():
+        pytest.skip(f"oracle data not present at {ORACLE_DIR}")
+    return ORACLE_DIR
+
+
 @pytest.fixture(scope="session")
 def oracle_dir() -> Path:
-    return ORACLE_DIR
+    return require_oracle_dir()
 
 
 @pytest.fixture(scope="session")
@@ -16,7 +26,7 @@ def load_oracle():
     """Return a function that parses one oracle JSON file by name."""
 
     def load(name: str):
-        return json.loads((ORACLE_DIR / name).read_text())
+        return json.loads((require_oracle_dir() / name).read_text())
 
     return load
 
