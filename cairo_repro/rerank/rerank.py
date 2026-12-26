@@ -129,20 +129,20 @@ def _trait_texts(
     inputs: RerankInputs,
     user_id: str,
     asin: str,
-    opts: PromptOptions,
+    subjective: str,
     rng: random.Random | None,
 ) -> list[str]:
-    """Trait texts shown for one item under `opts.subjective`; empty if there are none.
+    """Trait texts shown for one item under the `subjective` ablation; empty if none.
 
     The `random` ablation draws one trait from `rng`, and only if the item has traits.
     """
     traits = [t for t in inputs.subjectives if t.parent_asin == asin]
-    if opts.subjective == "selection":
+    if subjective == "selection":
         top = _top_trait(inputs, user_id, asin)
         return [f"{top.name}; {top.description}"] if top is not None else []
     if not traits:
         return []
-    if opts.subjective == "random":
+    if subjective == "random":
         pick = _require_rng(rng).choice(traits)
         return [f"{pick.name}; {pick.description}"]
     return [f"{t.name}; {t.description}" for t in traits]
@@ -162,7 +162,7 @@ def _subjective_texts(
     texts: dict[str, list[str]] = {}
     related: dict[str, list[str]] = {}
     for asin in asins:
-        lines = _trait_texts(inputs, user_id, asin, opts, rng)
+        lines = _trait_texts(inputs, user_id, asin, opts.subjective, rng)
         if lines:
             texts[asin] = lines
         if opts.subjective == "selection" and opts.obj_for_sub:
