@@ -7,18 +7,43 @@ runs the online stage for one user. No LLM or embedding model runs in the app.
 
 from __future__ import annotations
 
+import functools
 from pathlib import Path
 
 import gradio as gr
 
 from cairo_repro.output.index import load_index
 from cairo_repro.pipeline.online import filter_user
+from cairo_repro.rerank.rerank import NO_TRAIT, ItemFields
 
 INDEX = load_index(Path(__file__).resolve().parent / "index")
 RUN = INDEX.manifest["run"]
 COUNTS = INDEX.manifest["counts"]
 USERS = sorted(INDEX.samples)
 ITEMS = sorted(INDEX.inputs.item_meta)
+
+
+def _users_of_items() -> dict[str, list[str]]:
+    """item -> users whose history or candidates contain it (for the Compare tab)."""
+    out: dict[str, list[str]] = {}
+    for user in USERS:
+        sample = INDEX.samples[user]
+        for asin in dict.fromkeys([*sample.history, *sample.candidates]):
+            out.setdefault(asin, []).append(user)
+    return out
+
+
+USERS_OF_ITEM = _users_of_items()
+SHARED_ITEMS = [a for a in ITEMS if a in USERS_OF_ITEM]
+# The item seen by the most users makes the most useful first comparison.
+DEFAULT_ITEM = max(SHARED_ITEMS, key=lambda a: len(USERS_OF_ITEM[a]))
+
+
+@functools.cache
+def _cached_filter(user_id: str):
+    """`filter_user` per user, memoized: the index is fixed, so the result is too.
+    `run_filter` does not use it, because it shows the timing of a fresh run."""
+    return filter_user(INDEX, user_id)
 
 
 def _title(asin: str) -> str:
@@ -129,7 +154,7 @@ def run_filter(user_id: str):
 def show_block(user_id: str, asin: str) -> str:
     if not user_id or not asin:
         return ""
-    return filter_user(INDEX, user_id).blocks.get(asin, "")
+    return _cached_filter(user_id).blocks.get(asin, "")
 
 
 def _filter_tab():
@@ -160,6 +185,11 @@ def _filter_tab():
 # --- Rerank --------------------------------------------------------------------------
 
 
+def _rank_of(ranking: list[str], asin: str) -> int | None:
+    """1-based position of `asin` in a recorded ranking, or None if it is not there."""
+    return ranking.index(asin) + 1 if asin in ranking else None
+
+
 def show_rerank(user_id: str):
     if not user_id:
         return [], ""
@@ -173,7 +203,7 @@ def show_rerank(user_id: str):
         [i + 1, _title(a), a, "yes" if a == gt else ""]
         for i, a in enumerate(row["ranking"])
     ]
-    rank = row["ranking"].index(gt) + 1 if gt in row["ranking"] else None
+    rank = _rank_of(row["ranking"], gt)
     text = (
         f"Recorded LLM answer of run `{RUN.get('run_id', '?')}` (not re-run). "
         f"The ground truth landed at rank **{rank if rank else 'not ranked'}** "
@@ -196,6 +226,118 @@ def _rerank_tab():
     return ruser, rtable, rtext
 
 
+# --- Compare -------------------------------------------------------------------------
+
+
+def _md_cell(text: str) -> str:
+    """One Markdown table cell: no pipes, no line breaks."""
+    return text.replace("|", "\\|").replace("\n", "<br>")
+
+
+def _item_profile(fields: ItemFields | None) -> str:
+    """The item block as a cell: features kept by AdaFS, then the user's trait."""
+    if fields is None:
+        return "_(no features kept)_"
+    lines = [
+        f"• **{key}**: {value}"
+        for key, value in fields.objective.items()
+        if key not in ("parent_asin", "Title")
+    ]
+    lines += [f"**User-specific trait**: {t}" for t in fields.traits or [NO_TRAIT]]
+    return "\n".join(lines)
+
+
+def _rank_cell(asin: str, is_candidate: bool, row: dict) -> str:
+    if not is_candidate:
+        return "not a candidate (history only)"
+    if row.get("status") != "ok":
+        return f"status `{row.get('status', '?')}`"
+    rank = _rank_of(row["ranking"], asin)
+    return "not ranked" if rank is None else str(rank)
+
+
+def _md_table(headers: list[str], rows: list[list[str]]) -> str:
+    lines = ["| " + " | ".join(headers) + " |", "|" + "---|" * len(headers)]
+    lines += ["| " + " | ".join(row) + " |" for row in rows]
+    return "\n".join(lines)
+
+
+def default_users(asin: str) -> list[str]:
+    """The first user, and the first later user whose item profile differs from
+    theirs, so the view shows a contrast. If none differs, the first two users who
+    have `asin`."""
+    users = USERS_OF_ITEM.get(asin, [])
+    if not users:
+        return []
+    first = _item_profile(_cached_filter(users[0]).fields.get(asin))
+    for other in users[1:]:
+        if _item_profile(_cached_filter(other).fields.get(asin)) != first:
+            return [users[0], other]
+    return users[:2]
+
+
+def users_for_item(asin: str):
+    """Reset the user picker to the default pair for `asin`."""
+    users = USERS_OF_ITEM.get(asin, [])
+    return gr.update(choices=users, value=default_users(asin))
+
+
+def run_compare(asin: str, user_ids: list[str]) -> str:
+    if not asin or not user_ids:
+        return "Pick an item and at least one user."
+    cases = [_cached_filter(u) for u in user_ids]
+    headers = ["Field", *[f"Case #{i}" for i in range(1, len(cases) + 1)]]
+    rows = [
+        ["**User ID**", *[f"`{f.user_id}`" for f in cases]],
+        [
+            "**User profile** (profiling stage)",
+            *[_md_cell(INDEX.profiles.get(f.user_id, "_none_")) for f in cases],
+        ],
+        [
+            "**CAIRO item profile** (features kept by AdaFS, trait of this user)",
+            *[_md_cell(_item_profile(f.fields.get(asin))) for f in cases],
+        ],
+        [
+            "**Rank** (reranking)",
+            *[
+                _rank_cell(
+                    asin, asin in f.candidates, INDEX.rerank_rows.get(f.user_id, {})
+                )
+                for f in cases
+            ],
+        ],
+        [
+            "**Ground truth** (last interaction)",
+            *["yes" if f.gold == asin else "no" for f in cases],
+        ],
+    ]
+    return (
+        f"**{_title(asin)}** (`{asin}`): {len(user_ids)} of the "
+        f"{len(USERS_OF_ITEM[asin])} users who have it in their history or candidates. "
+        "No LLM call.\n\n" + _md_table(headers, rows)
+    )
+
+
+def _compare_tab():
+    with gr.Tab("Compare"):
+        citem = gr.Dropdown(
+            choices=[_item_label(a) for a in SHARED_ITEMS],
+            value=DEFAULT_ITEM,
+            label="item",
+        )
+        # The default pair is set on page load (`users_for_item`), not at import time.
+        cusers = gr.Dropdown(
+            choices=USERS_OF_ITEM[DEFAULT_ITEM],
+            multiselect=True,
+            max_choices=4,
+            label="users who have this item (up to 4)",
+        )
+        ctable = gr.Markdown()
+        citem.change(users_for_item, [citem], [cusers])
+        cusers.change(run_compare, [citem, cusers], [ctable])
+    return citem, cusers, ctable
+
+
 with gr.Blocks(title="CAIRO demo") as demo:
     gr.Markdown(_intro())
     with gr.Tabs():
@@ -203,11 +345,15 @@ with gr.Blocks(title="CAIRO demo") as demo:
         puser, profile = _profile_tab()
         _filter_tab()
         ruser, rtable, rtext = _rerank_tab()
+        citem, cusers, ctable = _compare_tab()
 
     # Fill the tabs with their first user or item on page load.
     demo.load(show_extract, [item], [fields, traits])
     demo.load(show_profile, [puser], [profile])
     demo.load(show_rerank, [ruser], [rtable, rtext])
+    demo.load(users_for_item, [citem], [cusers]).then(
+        run_compare, [citem, cusers], [ctable]
+    )
 
 if __name__ == "__main__":
     demo.launch()

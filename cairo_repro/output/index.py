@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -28,6 +28,7 @@ import numpy as np
 import pandas as pd
 import torch
 
+from cairo_repro.encoding.model_inputs import EntityTables, entity_tables
 from cairo_repro.model.adafs import AdaFSHard
 from cairo_repro.rerank.rerank import (
     Objectives,
@@ -53,6 +54,19 @@ class OfflineIndex:
     gold: dict[str, str]
     profiles: dict[str, str]
     rerank_rows: dict[str, dict[str, Any]]
+    _tables: EntityTables | None = field(default=None, init=False, repr=False)
+
+    def entity_tables(self) -> EntityTables:
+        """Per-entity matrices for `select_objectives`, built on first use: the index
+        does not change, so they are the same for every online filter."""
+        if self._tables is None:
+            self._tables = entity_tables(
+                self.items,
+                self.user_profiles,
+                self.categorical_order[2:],
+                self.vector_names[1:],
+            )
+        return self._tables
 
     @property
     def categorical_order(self) -> list[str]:

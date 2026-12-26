@@ -18,6 +18,7 @@ import torch
 from cairo_repro.encoding.model_inputs import (
     ID_COLUMNS,
     USER_VECTOR,
+    EntityTables,
     entity_tables,
     gather_rows,
 )
@@ -75,6 +76,7 @@ def select_objectives(
     item_categorical_names: Iterable[str],
     batch_size: int = 65536,
     device: torch.device | None = None,
+    tables: EntityTables | None = None,
 ) -> dict[str, dict[str, list[str]]]:
     """Return `{user_id: {asin: [feature, ...]}}` for each (user, item) pair.
 
@@ -96,9 +98,10 @@ def select_objectives(
     device = device or torch.device("cpu")
     pairs = list(dict.fromkeys(zip(user_ids, item_ids)))
 
-    tables = entity_tables(
-        item_table, user_profiles, categorical_order[2:], vector_order[1:]
-    )
+    if tables is None:
+        tables = entity_tables(
+            item_table, user_profiles, categorical_order[2:], vector_order[1:]
+        )
     user_pos = tables.user_index.get_indexer([u for u, _ in pairs])
     if (user_pos < 0).any():
         uid = pairs[int(np.argmax(user_pos < 0))][0]
