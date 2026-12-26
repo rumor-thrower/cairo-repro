@@ -5,3 +5,7 @@ target-version = "py312"
 [tool.ruff.lint]
 select = ["E", "F", "I"]
 ignore = ["E203"]  # conflicts with ruff-format slice spacing
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
