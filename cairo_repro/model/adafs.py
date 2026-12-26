@@ -124,6 +124,20 @@ class AdaFSHard(nn.Module):
         )
         self.BN = nn.BatchNorm1d(embed_dim)
 
+    def _embed_fields(
+        self, cat_field: torch.Tensor | None, vec_field: torch.Tensor | None
+    ) -> list[torch.Tensor]:
+        """Returns one embedding per present field group, to be concatenated."""
+        features = []
+        if cat_field is not None and self.num_cat > 0:
+            features.append(self.emb(cat_field.long()))
+        if vec_field is not None and self.num_vec > 0:
+            embs = [
+                self.vec_projections[i](vec_field[:, i, :]) for i in range(self.num_vec)
+            ]
+            features.append(torch.stack(embs, dim=2))
+        return features
+
     def _apply_controller(
         self, field: torch.Tensor, stage: int
     ) -> tuple[torch.Tensor, torch.Tensor | None]:
@@ -150,14 +164,7 @@ class AdaFSHard(nn.Module):
         1 = search. The mask is returned only when the controller is on and
         `stage == 1`. Callers pass it on every call; nothing is stored on the model.
         """
-        features = []
-        if cat_field is not None and self.num_cat > 0:
-            features.append(self.emb(cat_field.long()))
-        if vec_field is not None and self.num_vec > 0:
-            embs = [
-                self.vec_projections[i](vec_field[:, i, :]) for i in range(self.num_vec)
-            ]
-            features.append(torch.stack(embs, dim=2))
+        features = self._embed_fields(cat_field, vec_field)
         field = torch.cat(features, dim=2)  # (batch, embed_dim, num_total)
         field = self.BN(field)
         field, mask = self._apply_controller(field, stage)
