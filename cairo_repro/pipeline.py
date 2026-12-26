@@ -8,8 +8,12 @@ Stages, in order:
   5. model inputs, AdaFS training (pretrain, then search) and test (`train.py`)
   6. feature selection for the test pairs (`selection.py`)
 
+Reranking (`rerank.py`, `run_rerank`) is a separate call after the profiler, since
+it needs candidates and traits that the profiler does not produce.
+
 Not ported, so they come in as inputs: the objective key list (official key
-discovery and clustering need BGE-M3 and LLM calls) and the subjective traits.
+discovery and clustering need BGE-M3 and LLM calls), the subjective traits and
+the reranking candidates (BPR-MF candidate generation is not ported).
 The LLM and the embedder are injected, so nothing here calls a network.
 
 Deviations from the official code, all recorded in the design doc:
@@ -25,7 +29,7 @@ from __future__ import annotations
 import json
 import random
 import warnings
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -34,7 +38,7 @@ import pandas as pd
 import torch
 
 from cairo_repro.adafs import PRETRAIN, SEARCH, AdaFSHard
-from cairo_repro.aspects import collect_aspects, review_prompt
+from cairo_repro.aspects import collect_aspects, review_prompt_spans
 from cairo_repro.categorical import NUMERIC_FEATURES, encode_numeric_feature
 from cairo_repro.chunking import chunk_slices
 from cairo_repro.dataset import (
@@ -44,8 +48,24 @@ from cairo_repro.dataset import (
     split_interactions,
 )
 from cairo_repro.evaluation import EvalResult, evaluate
-from cairo_repro.extraction import objective_table, parse_key_values, render_key_prompt
+from cairo_repro.events import EventLog
+from cairo_repro.extraction import (
+    objective_table,
+    parse_key_values,
+    render_key_prompt_spans,
+)
+from cairo_repro.metrics import compute_metrics
 from cairo_repro.model_inputs import entity_tables, gather_rows, row_positions
+from cairo_repro.prompt_spans import Span
+from cairo_repro.rerank import (
+    PromptOptions,
+    RerankInputs,
+    RerankSample,
+    fill_rerank_template_spans,
+    gt_rank,
+    parse_ranking,
+    rerank_parts,
+)
 from cairo_repro.selection import select_objectives
 from cairo_repro.text_features import (
     TextEncoder,
@@ -57,7 +77,7 @@ from cairo_repro.user_profile import (
     collect_profiles,
     group_extractions,
     profile_rows,
-    user_profile_prompt,
+    user_profile_prompt_spans,
 )
 
 TEXT_META_FEATURES = ("main_category", "store")
@@ -68,7 +88,9 @@ CATEGORICAL_ORDER = ("user_id", "parent_asin", *NUMERIC_FEATURES)
 class ChatModel(Protocol):
     """Batch of prompts in, one answer per prompt out (None = failed call)."""
 
-    def complete(self, prompts: list[str]) -> list[str | None]: ...
+    def complete(
+        self, prompts: list[str], metas: Sequence[dict[str, Any] | None] | None = None
+    ) -> list[str | None]: ...
 
 
 @dataclass(frozen=True)
@@ -78,6 +100,9 @@ class Templates:
     extraction: str  # {dataset_domain} {item_description} {features}
     aspect: str  # {dataset_domain} {review}
     user_profile: str  # {dataset_domain} {review_extractions}
+    # {user_profile} {history} {candidates} {asin_list}; the domain is in the text.
+    # Optional, because only `run_rerank` uses it.
+    rerank: str | None = None
 
 
 @dataclass(frozen=True)
@@ -85,6 +110,8 @@ class PipelineConfig:
     dataset_domain: str
     templates: Templates
     keys: tuple[str, ...]  # objective keys; injected (key discovery is not ported)
+    # Shown to the LLM as `feature_description`; defaults to the key name.
+    key_descriptions: Mapping[str, str] = field(default_factory=dict)
     n_neg_per_pos: int = 1
     seed: int = 0
     batch_size: int = 256
@@ -99,6 +126,20 @@ class PipelineConfig:
     num_trials: int = 3
 
 
+@dataclass(frozen=True)
+class ProfileTrace:
+    """Intermediate values of the profile stage, kept for inspection.
+
+    `aspects` maps a review index to its aspect answer; `extractions` maps a
+    user to the joined answers in its profile prompt; `texts` maps a user to
+    its profile text. Embeddings are not kept.
+    """
+
+    aspects: dict[int, str]
+    extractions: dict[str, str]
+    texts: dict[str, str]
+
+
 @dataclass
 class PipelineResult:
     test: EvalResult
@@ -106,6 +147,9 @@ class PipelineResult:
     categorical_dims: list[int]
     vector_names: list[str]
     history: list[dict[str, float]] = field(default_factory=list)
+    # Intermediate values, for inspection. Embeddings and encoded tables are not kept.
+    objectives: list[dict[str, Any]] = field(default_factory=list)
+    profile_trace: ProfileTrace | None = None
 
     @property
     def auc(self) -> float:
@@ -127,30 +171,116 @@ def item_description(meta: dict[str, Any]) -> str:
     )
 
 
+def _segment(
+    name: str, source: str, text: str | None, span: Span | None = None
+) -> dict[str, Any]:
+    """One part of a prompt: what it is, where it came from, and its text.
+
+    `text` is None for a part whose text is not recorded in the log (the
+    template: `source` names the config field that holds it). `span` is the
+    `(start, end)` of the text in the prompt, end exclusive, when known; it is
+    left out of the segment otherwise, so older log lines keep their shape.
+    """
+    seg: dict[str, Any] = {"name": name, "source": source, "text": text}
+    if span is not None:
+        seg["start"], seg["end"] = span
+    return seg
+
+
+def _recorded(
+    prompt: str, spans: Mapping[str, Span], items: Sequence[tuple[str, str]]
+) -> list[dict[str, Any]]:
+    """Segments for the `(name, source)` items the prompt actually used.
+
+    The text is the prompt's slice at the span, so it is the value that was
+    inserted by construction. A value the template does not place in the prompt
+    gets no segment.
+    """
+    return [
+        _segment(n, s, prompt[spans[n][0] : spans[n][1]], spans[n])
+        for n, s in items
+        if n in spans
+    ]
+
+
+def _base_segments(
+    config: PipelineConfig, stage: str, prompt: str, spans: Mapping[str, Span]
+) -> list[dict[str, Any]]:
+    """Segments every prompt of a stage shares: its template and the domain.
+
+    `stage` names a field of `Templates` (`extraction`, `aspect`, `user_profile`,
+    `rerank`). The domain segment is present only if the template uses it.
+    """
+    return [
+        _segment("template", f"config.templates.{stage}", None),
+        *_recorded(prompt, spans, [("dataset_domain", "config.dataset_domain")]),
+    ]
+
+
+def _ids(meta: dict[str, Any] | None) -> dict[str, Any]:
+    """The id fields of a call's meta, without its segments (for event rows)."""
+    return {} if meta is None else {k: v for k, v in meta.items() if k != "segments"}
+
+
 def extract_objectives(
     meta_rows: Sequence[dict[str, Any]],
     config: PipelineConfig,
     llm: ChatModel,
+    events: EventLog | None = None,
 ) -> list[dict[str, Any]]:
-    """Objective table rows (one per item) from one LLM call per item."""
-    keys = list(config.keys)
-    prompts = [
-        render_key_prompt(
+    """Objective table rows (one per item) from one LLM call per item.
+
+    The features are `feature_name`/`feature_description` objects, as the
+    official prompt expects, passed as a Python list repr like the official code.
+    """
+    features = str(
+        [
+            {
+                "feature_name": k,
+                "feature_description": config.key_descriptions.get(k, k),
+            }
+            for k in config.keys
+        ]
+    )
+    descriptions = [item_description(m) for m in meta_rows]
+    rendered = [
+        render_key_prompt_spans(
             config.templates.extraction,
             config.dataset_domain,
-            item_description(m),
-            keys,
+            description,
+            features,
         )
-        for m in meta_rows
+        for description in descriptions
+    ]
+    prompts = [prompt for prompt, _ in rendered]
+    metas = [
+        {
+            "parent_asin": m["parent_asin"],
+            "segments": [
+                *_base_segments(config, "extraction", prompt, spans),
+                *_recorded(
+                    prompt,
+                    spans,
+                    [
+                        ("item_description", f"metadata:{m['parent_asin']}"),
+                        ("features", "config.keys"),
+                    ],
+                ),
+            ],
+        }
+        for m, (prompt, spans) in zip(meta_rows, rendered, strict=True)
     ]
     answers: list[str | None] = []
     for sl in chunk_slices(len(prompts), config.chunk_size):
-        answers.extend(llm.complete(prompts[sl]))
+        answers.extend(llm.complete(prompts[sl], metas[sl]))
     extractions = []
     for meta, answer in zip(meta_rows, answers, strict=True):
         parsed = parse_key_values(answer, meta["parent_asin"])
         if parsed is not None:
             extractions.append(parsed)
+        elif events is not None:
+            kind = "call_failed" if answer is None else "unparseable"
+            events.record("extraction", kind, parent_asin=meta["parent_asin"])
     return objective_table(extractions, meta_rows)
 
 
@@ -159,39 +289,103 @@ def profile_users(
     config: PipelineConfig,
     llm: ChatModel,
     embed: TextEncoder,
-) -> pd.DataFrame:
-    """User profile table: `user_id`, `user_profile` (text), `embedding`."""
-    prompts = [
-        review_prompt(config.templates.aspect, config.dataset_domain, r.title, r.text)
-        for r in reviews.itertuples(index=False)
+    *,
+    profile_llm: ChatModel | None = None,
+    events: EventLog | None = None,
+) -> tuple[pd.DataFrame, ProfileTrace]:
+    """User profile table (`user_id`, `user_profile`, `embedding`) and its trace.
+
+    Review aspects use `llm`; the profile text uses `profile_llm` if given.
+    """
+    review_rows = list(reviews.itertuples(index=False))
+    aspect_rendered = [
+        review_prompt_spans(
+            config.templates.aspect, config.dataset_domain, r.title, r.text
+        )
+        for r in review_rows
     ]
-    ask = _complete_or_empty(llm)
+    prompts = [prompt for prompt, _ in aspect_rendered]
+    aspect_metas = [
+        {
+            "review_index": i,
+            "user_id": r.user_id,
+            "parent_asin": r.parent_asin,
+            "segments": [
+                *_base_segments(config, "aspect", prompt, spans),
+                *_recorded(prompt, spans, [("review", f"reviews[{i}]")]),
+            ],
+        }
+        for i, (r, (prompt, spans)) in enumerate(
+            zip(review_rows, aspect_rendered, strict=True)
+        )
+    ]
     aspects = collect_aspects(
-        list(range(len(prompts))), prompts, ask, config.chunk_size
+        list(range(len(prompts))),
+        prompts,
+        _complete_or_empty(llm, events, "aspect"),
+        config.chunk_size,
+        metas=aspect_metas,
     )
     joined = group_extractions(list(enumerate(reviews["user_id"].tolist())), aspects)
     users = list(joined)
+    profile_rendered = [
+        user_profile_prompt_spans(
+            config.templates.user_profile, config.dataset_domain, joined[u]
+        )
+        for u in users
+    ]
     texts = collect_profiles(
-        [
-            user_profile_prompt(
-                config.templates.user_profile, config.dataset_domain, joined[u]
-            )
-            for u in users
-        ],
-        ask,
+        [prompt for prompt, _ in profile_rendered],
+        _complete_or_empty(profile_llm or llm, events, "user_profile"),
         config.chunk_size,
+        metas=[
+            {
+                "user_id": u,
+                "segments": [
+                    *_base_segments(config, "user_profile", prompt, spans),
+                    *_recorded(
+                        prompt,
+                        spans,
+                        [("review_extractions", f"aspect answers of user {u}")],
+                    ),
+                ],
+            }
+            for u, (prompt, spans) in zip(users, profile_rendered, strict=True)
+        ],
     )
     rows = profile_rows(
         users,
         texts,
         lambda ts: embed.encode(ts, batch_size=24, max_length=2048)["dense_vecs"],
     )
-    return pd.DataFrame(rows)
+    trace = ProfileTrace(
+        aspects=dict(aspects),
+        extractions=dict(joined),
+        texts=dict(zip(users, texts, strict=True)),
+    )
+    return pd.DataFrame(rows), trace
 
 
-def _complete_or_empty(llm: ChatModel) -> Callable[[list[str]], list[str]]:
-    """Batch call where a failed (None) answer becomes an empty string."""
-    return lambda batch: [a or "" for a in llm.complete(batch)]
+def _complete_or_empty(
+    llm: ChatModel,
+    events: EventLog | None = None,
+    stage: str = "",
+) -> Callable[[list[str], list[dict[str, Any]]], list[str]]:
+    """Batch call where a failed (None) answer becomes an empty string.
+
+    Each failed call is recorded as a `call_failed` event for `stage`, with the
+    ids from its meta.
+    """
+
+    def ask(batch: list[str], metas: list[dict[str, Any]]) -> list[str]:
+        answers = llm.complete(batch, metas)
+        if events is not None:
+            for answer, meta in zip(answers, metas, strict=True):
+                if answer is None:
+                    events.record(stage, "call_failed", **_ids(meta))
+        return [a or "" for a in answers]
+
+    return ask
 
 
 def encode_items(
@@ -262,10 +456,17 @@ def run_profiler(
     config: PipelineConfig,
     llm: ChatModel,
     encoder: TextEncoder,
+    *,
+    extraction_llm: ChatModel | None = None,
+    aspect_llm: ChatModel | None = None,
+    profile_llm: ChatModel | None = None,
+    events: EventLog | None = None,
 ) -> PipelineResult:
     """Run the profiler on one dataset.
 
-    `interactions` needs `user_id`, `parent_asin` and `timestamp`.
+    `interactions` needs `user_id`, `parent_asin` and `timestamp`. `llm` is the
+    default for every LLM call; the per-stage arguments override it, so each
+    stage can use its own response format.
     """
     torch.manual_seed(config.seed)
     known = {m["parent_asin"] for m in item_meta}
@@ -274,12 +475,22 @@ def run_profiler(
         # The official left join keeps such rows with NaN features, which the
         # model cannot take, so they are dropped before the split.
         warnings.warn(f"dropping interactions of {len(unknown)} items without metadata")
+        if events is not None:
+            for asin in sorted(unknown):
+                events.record("data", "no_metadata", parent_asin=asin)
         interactions = interactions[interactions["parent_asin"].isin(known)]
     splits, user_idx, asin_idx = build_splits(interactions, config)
 
-    objectives = extract_objectives(item_meta, config, llm)
+    objectives = extract_objectives(item_meta, config, extraction_llm or llm, events)
     items = encode_items(objectives, config.keys, encoder)
-    user_profiles = profile_users(reviews, config, llm, encoder)
+    user_profiles, profile_trace = profile_users(
+        reviews,
+        config,
+        aspect_llm or llm,
+        encoder,
+        profile_llm=profile_llm,
+        events=events,
+    )
     vector_names = ["user_profile", *config.keys, *TEXT_META_FEATURES]
     item_vector_names = vector_names[1:]
 
@@ -348,4 +559,112 @@ def run_profiler(
         categorical_dims=dims,
         vector_names=vector_names,
         history=history,
+        objectives=objectives,
+        profile_trace=profile_trace,
     )
+
+
+@dataclass
+class RerankResult:
+    """One row per user in `rows`, and the metrics over the users with a ranking."""
+
+    rows: list[dict[str, Any]]
+    metrics: dict[str, float]
+
+
+def run_rerank(
+    samples: Sequence[RerankSample],
+    gold: Mapping[str, str],
+    inputs: RerankInputs,
+    config: PipelineConfig,
+    llm: ChatModel,
+    *,
+    options: PromptOptions = PromptOptions(),
+    rng: random.Random | None = None,
+    profiles: Mapping[str, str] | None = None,
+    events: EventLog | None = None,
+) -> RerankResult:
+    """Rank each user's candidates with one LLM call per user, then score the ranks.
+
+    `gold` maps a user to the ASIN taken next, which must be one of that sample's
+    candidates. `profiles` maps a user to its profile text for `{user_profile}`;
+    a user without one gets "". The template is `config.templates.rerank`.
+
+    Deviations from the official code (paper 4.3): a user whose call failed
+    (`call_failed`) or whose answer gave no usable ranking (`unparseable`) is
+    recorded with no rank and left out of the metrics, where the official code
+    counts a missing answer as a miss. A ranking that leaves the ground truth out
+    gives it the last rank, as `gt_rank` does.
+    """
+    template = config.templates.rerank
+    if template is None:
+        raise ValueError("config.templates.rerank is not set")
+    for s in samples:
+        if gold.get(s.user_id) not in s.candidates:
+            raise ValueError(f"ground truth of user {s.user_id} is not a candidate")
+    profiles = profiles or {}
+
+    domain = {"dataset_domain": config.dataset_domain}
+    prompts: list[str] = []
+    metas: list[dict[str, Any]] = []
+    for s in samples:
+        parts = rerank_parts(s, inputs, options, rng)
+        profile = profiles.get(s.user_id, "")
+        prompt, spans = fill_rerank_template_spans(
+            template, {**parts, **domain}, profile
+        )
+        prompts.append(prompt)
+        metas.append(
+            {
+                "user_id": s.user_id,
+                "gt_asin": gold[s.user_id],
+                "candidates": list(s.candidates),
+                "segments": [
+                    *_base_segments(config, "rerank", prompt, spans),
+                    *_recorded(
+                        prompt,
+                        spans,
+                        [
+                            ("user_profile", f"profile of user {s.user_id}"),
+                            ("history", "sample.history"),
+                            ("candidates", "sample.candidates"),
+                        ],
+                    ),
+                ],
+            }
+        )
+
+    answers: list[str | None] = []
+    for sl in chunk_slices(len(prompts), config.chunk_size):
+        answers.extend(llm.complete(prompts[sl], metas[sl]))
+
+    rows: list[dict[str, Any]] = []
+    ranks: list[int] = []
+    for s, answer in zip(samples, answers, strict=True):
+        gt = gold[s.user_id]
+        ranking = [] if answer is None else parse_ranking(answer, s.candidates)
+        if answer is None:
+            status = "call_failed"
+        elif not ranking:
+            status = "unparseable"
+        else:
+            status = "ok"
+        row: dict[str, Any] = {
+            "user_id": s.user_id,
+            "gt_asin": gt,
+            "shown_order": list(s.candidates),
+            "status": status,
+            "ranking": ranking,
+            "gt_listed": gt in ranking,
+            "gt_rank": None,
+            "metrics": None,
+        }
+        if status == "ok":
+            rank = gt_rank(ranking, gt, len(s.candidates))
+            ranks.append(rank)
+            row["gt_rank"] = rank
+            row["metrics"] = compute_metrics([rank])
+        elif events is not None:
+            events.record("rerank", status, user_id=s.user_id, gt_asin=gt)
+        rows.append(row)
+    return RerankResult(rows=rows, metrics=compute_metrics(ranks))
