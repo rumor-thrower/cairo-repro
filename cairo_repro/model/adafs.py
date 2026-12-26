@@ -25,20 +25,20 @@ class MultiLayerPerceptron(nn.Module):
         output_layer: bool = False,
     ):
         super().__init__()
-        self.mlps = nn.ModuleList()
-        self.out_layer = output_layer
-        for dim in embed_dims:
-            self.mlps.append(
-                nn.Sequential(
-                    nn.Linear(input_dim, dim),
-                    nn.BatchNorm1d(dim),
-                    nn.ReLU(),
-                    nn.Dropout(p=dropout),
-                )
+        in_dims = [input_dim, *embed_dims[:-1]]
+        self.mlps = nn.ModuleList(
+            nn.Sequential(
+                nn.Linear(d_in, d_out),
+                nn.BatchNorm1d(d_out),
+                nn.ReLU(),
+                nn.Dropout(p=dropout),
             )
-            input_dim = dim
+            for d_in, d_out in zip(in_dims, embed_dims)
+        )
+        self.out_layer = output_layer
         if self.out_layer:
-            self.out = nn.Linear(input_dim, 1)
+            out_dim = embed_dims[-1] if embed_dims else input_dim
+            self.out = nn.Linear(out_dim, 1)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         for layer in self.mlps:
