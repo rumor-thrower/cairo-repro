@@ -7,3 +7,4 @@ __pycache__/
 .env
 demo/index/
 .claude/
+oracle/data/
