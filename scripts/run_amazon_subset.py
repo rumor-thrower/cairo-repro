@@ -153,6 +153,7 @@ def build_llms(args: argparse.Namespace) -> dict[str, object]:
         store=args.store_openai_logs,
         call_log=log,
         run_id=args.run_id,
+        max_workers=args.max_workers,
     )
     # Stage names match the pipeline's `Templates` fields, so log lines and
     # segment sources agree. The keys are the roles `main` looks up.
@@ -326,6 +327,13 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     ap.add_argument("--openai-model", default="gpt-4o-mini")
     ap.add_argument("--max-llm-calls", type=int, default=1200)
+    ap.add_argument(
+        "--max-workers",
+        type=int,
+        default=1,
+        help="concurrent requests per stage call (answers keep prompt order; "
+        "default 1 = sequential)",
+    )
     ap.add_argument(
         "--prompts-dir",
         type=Path,

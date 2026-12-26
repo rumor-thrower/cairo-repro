@@ -62,6 +62,24 @@ def show_extract(asin: str):
     return rows, text
 
 
+def _extract_tab():
+    with gr.Tab("Extract"):
+        item = gr.Dropdown(
+            choices=[_item_label(a) for a in ITEMS],
+            value=ITEMS[0],
+            label="item",
+        )
+        fields = gr.Dataframe(
+            headers=["objective feature", "value"],
+            interactive=False,
+            column_widths=["35%", "65%"],
+            label="objective features (extraction stage)",
+        )
+        traits = gr.Markdown()
+        item.change(show_extract, [item], [fields, traits])
+    return item, fields, traits
+
+
 # --- Profile -------------------------------------------------------------------------
 
 
@@ -71,26 +89,40 @@ def show_profile(user_id: str) -> str:
     return INDEX.profiles.get(user_id, "_No profile stored for this user._")
 
 
+def _profile_tab():
+    with gr.Tab("Profile"):
+        puser = gr.Dropdown(choices=USERS, value=USERS[0], label="user id")
+        profile = gr.Textbox(label="user profile (profiling stage)", lines=10)
+        puser.change(show_profile, [puser], [profile])
+    return puser, profile
+
+
 # --- Filter --------------------------------------------------------------------------
 
 
 def run_filter(user_id: str):
     if not user_id:
         return [], "Pick a user first.", "", gr.update(choices=[], value=None)
+
+    def _candidate_view(f):
+        # Pure: depends only on `f`, so it can be tested without Gradio state.
+        rows = [
+            [_title(a), a, ", ".join(f.features.get(a, [])) or "(none kept)"]
+            for a in f.candidates
+        ]
+        first = f.candidates[0] if f.candidates else None
+        choices = [_item_label(a) for a in f.candidates]
+        return rows, first, choices
+
     f = filter_user(INDEX, user_id)
-    rows = [
-        [_title(a), a, ", ".join(f.features.get(a, [])) or "(none kept)"]
-        for a in f.candidates
-    ]
+    rows, first, choices = _candidate_view(f)
     summary = (
         f"**User {user_id}**: {len(f.candidates)} candidates. Online filtering took "
         f"{f.seconds * 1000:.1f} ms with no LLM call.\n\n"
         "Ground truth (last interaction, for reference): "
         f"`{_title(f.gold)}` (`{f.gold}`)"
     )
-    first = f.candidates[0] if f.candidates else None
     block = f.blocks.get(first, "") if first else ""
-    choices = [_item_label(a) for a in f.candidates]
     return rows, summary, block, gr.update(choices=choices, value=first)
 
 
@@ -98,6 +130,31 @@ def show_block(user_id: str, asin: str) -> str:
     if not user_id or not asin:
         return ""
     return filter_user(INDEX, user_id).blocks.get(asin, "")
+
+
+def _filter_tab():
+    with gr.Tab("Filter"):
+        fuser = gr.Dropdown(choices=USERS, value=USERS[0], label="user id")
+        go = gr.Button("Run online filter", variant="primary")
+        summary = gr.Markdown()
+        table = gr.Dataframe(
+            headers=[
+                "title",
+                "parent_asin",
+                "objective features kept (AdaFS top-k)",
+            ],
+            datatype=["str", "str", "str"],
+            interactive=False,
+            column_widths=["40%", "20%", "40%"],
+            label="candidates of this user",
+        )
+        citem = gr.Dropdown(label="candidate")
+        block = gr.Textbox(
+            label="item block in the reranking prompt (features + trait)",
+            lines=12,
+        )
+        go.click(run_filter, [fuser], [table, summary, block, citem])
+        citem.change(show_block, [fuser, citem], [block])
 
 
 # --- Rerank --------------------------------------------------------------------------
@@ -125,62 +182,27 @@ def show_rerank(user_id: str):
     return table, text
 
 
+def _rerank_tab():
+    with gr.Tab("Rerank"):
+        ruser = gr.Dropdown(choices=USERS, value=USERS[0], label="user id")
+        rtable = gr.Dataframe(
+            headers=["rank", "title", "parent_asin", "ground truth"],
+            interactive=False,
+            column_widths=["10%", "50%", "25%", "15%"],
+            label="ranking of the recorded run",
+        )
+        rtext = gr.Markdown()
+        ruser.change(show_rerank, [ruser], [rtable, rtext])
+    return ruser, rtable, rtext
+
+
 with gr.Blocks(title="CAIRO demo") as demo:
     gr.Markdown(_intro())
     with gr.Tabs():
-        with gr.Tab("Extract"):
-            item = gr.Dropdown(
-                choices=[_item_label(a) for a in ITEMS],
-                value=ITEMS[0],
-                label="item",
-            )
-            fields = gr.Dataframe(
-                headers=["objective feature", "value"],
-                interactive=False,
-                column_widths=["35%", "65%"],
-                label="objective features (extraction stage)",
-            )
-            traits = gr.Markdown()
-            item.change(show_extract, [item], [fields, traits])
-
-        with gr.Tab("Profile"):
-            puser = gr.Dropdown(choices=USERS, value=USERS[0], label="user id")
-            profile = gr.Textbox(label="user profile (profiling stage)", lines=10)
-            puser.change(show_profile, [puser], [profile])
-
-        with gr.Tab("Filter"):
-            fuser = gr.Dropdown(choices=USERS, value=USERS[0], label="user id")
-            go = gr.Button("Run online filter", variant="primary")
-            summary = gr.Markdown()
-            table = gr.Dataframe(
-                headers=[
-                    "title",
-                    "parent_asin",
-                    "objective features kept (AdaFS top-k)",
-                ],
-                datatype=["str", "str", "str"],
-                interactive=False,
-                column_widths=["40%", "20%", "40%"],
-                label="candidates of this user",
-            )
-            citem = gr.Dropdown(label="candidate")
-            block = gr.Textbox(
-                label="item block in the reranking prompt (features + trait)",
-                lines=12,
-            )
-            go.click(run_filter, [fuser], [table, summary, block, citem])
-            citem.change(show_block, [fuser, citem], [block])
-
-        with gr.Tab("Rerank"):
-            ruser = gr.Dropdown(choices=USERS, value=USERS[0], label="user id")
-            rtable = gr.Dataframe(
-                headers=["rank", "title", "parent_asin", "ground truth"],
-                interactive=False,
-                column_widths=["10%", "50%", "25%", "15%"],
-                label="ranking of the recorded run",
-            )
-            rtext = gr.Markdown()
-            ruser.change(show_rerank, [ruser], [rtable, rtext])
+        item, fields, traits = _extract_tab()
+        puser, profile = _profile_tab()
+        _filter_tab()
+        ruser, rtable, rtext = _rerank_tab()
 
     # Fill the tabs with their first user or item on page load.
     demo.load(show_extract, [item], [fields, traits])
