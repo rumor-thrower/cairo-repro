@@ -124,6 +124,20 @@ class AdaFSHard(nn.Module):
         )
         self.BN = nn.BatchNorm1d(embed_dim)
 
+    def _apply_controller(
+        self, field: torch.Tensor, stage: int
+    ) -> tuple[torch.Tensor, torch.Tensor | None]:
+        """Returns (field, mask); the mask is None unless the controller runs."""
+        if not (self.use_controller and stage == SEARCH):
+            return field, None
+        weight = self.controller(field)
+        index, kw = kmax_pooling(weight, self.k)
+        if self.re_weight:
+            kw = kw / kw.sum(dim=1, keepdim=True)
+        mask = torch.zeros_like(weight)
+        mask = mask.scatter_(1, index, kw if self.use_weight else torch.ones_like(kw))
+        return field * mask.unsqueeze(1), mask
+
     def forward(
         self,
         cat_field: torch.Tensor | None = None,
@@ -146,18 +160,7 @@ class AdaFSHard(nn.Module):
             features.append(torch.stack(embs, dim=2))
         field = torch.cat(features, dim=2)  # (batch, embed_dim, num_total)
         field = self.BN(field)
-
-        mask = None
-        if self.use_controller and stage == SEARCH:
-            weight = self.controller(field)
-            index, kw = kmax_pooling(weight, self.k)
-            if self.re_weight:
-                kw = kw / kw.sum(dim=1, keepdim=True)
-            mask = torch.zeros_like(weight)
-            mask = mask.scatter_(
-                1, index, kw if self.use_weight else torch.ones_like(kw)
-            )
-            field = field * mask.unsqueeze(1)
+        field, mask = self._apply_controller(field, stage)
 
         scores = torch.sigmoid(self.mlp(field.flatten(start_dim=1).float()).squeeze(1))
         return scores, mask
