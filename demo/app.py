@@ -13,8 +13,8 @@ from pathlib import Path
 import gradio as gr
 
 from cairo_repro.output.index import load_index
-from cairo_repro.pipeline.online import filter_user
-from cairo_repro.rerank.rerank import NO_TRAIT, ItemFields
+from cairo_repro.pipeline.online import OnlineFilter, filter_user
+from cairo_repro.rerank.rerank import NO_TRAIT
 
 INDEX = load_index(Path(__file__).resolve().parent / "index")
 RUN = INDEX.manifest["run"]
@@ -234,8 +234,9 @@ def _md_cell(text: str) -> str:
     return text.replace("|", "\\|").replace("\n", "<br>")
 
 
-def _item_profile(fields: ItemFields | None) -> str:
+def _item_profile(f: OnlineFilter, asin: str) -> str:
     """The item block as a cell: features kept by AdaFS, then the user's trait."""
+    fields = f.fields.get(asin)
     if fields is None:
         return "_(no features kept)_"
     lines = [
@@ -269,9 +270,9 @@ def default_users(asin: str) -> list[str]:
     users = USERS_OF_ITEM.get(asin, [])
     if not users:
         return []
-    first = _item_profile(_cached_filter(users[0]).fields.get(asin))
+    first = _item_profile(_cached_filter(users[0]), asin)
     for other in users[1:]:
-        if _item_profile(_cached_filter(other).fields.get(asin)) != first:
+        if _item_profile(_cached_filter(other), asin) != first:
             return [users[0], other]
     return users[:2]
 
@@ -295,7 +296,7 @@ def run_compare(asin: str, user_ids: list[str]) -> str:
         ],
         [
             "**CAIRO item profile** (features kept by AdaFS, trait of this user)",
-            *[_md_cell(_item_profile(f.fields.get(asin))) for f in cases],
+            *[_md_cell(_item_profile(f, asin)) for f in cases],
         ],
         [
             "**Rank** (reranking)",
