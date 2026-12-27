@@ -98,12 +98,13 @@ class RerankInputs:
         different object. Edits made in place to the same list are not noticed.
         """
         cached = self._trait_index
-        if cached is None or cached[0] is not self.subjectives:
-            grouped: dict[str, list[Subjective]] = {}
-            for t in self.subjectives:
-                grouped.setdefault(t.parent_asin, []).append(t)
-            cached = (self.subjectives, {a: tuple(ts) for a, ts in grouped.items()})
-            self._trait_index = cached
+        if cached is not None and cached[0] is self.subjectives:
+            return cached[1].get(asin, ())
+        grouped: dict[str, list[Subjective]] = {}
+        for t in self.subjectives:
+            grouped.setdefault(t.parent_asin, []).append(t)
+        cached = (self.subjectives, {a: tuple(ts) for a, ts in grouped.items()})
+        self._trait_index = cached
         return cached[1].get(asin, ())
 
 
