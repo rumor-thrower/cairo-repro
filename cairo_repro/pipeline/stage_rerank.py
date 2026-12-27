@@ -25,7 +25,7 @@ from cairo_repro.rerank.rerank import (
     fill_rerank_template_spans,
     gt_rank,
     parse_ranking,
-    rerank_parts,
+    rerank_parts_for,
 )
 
 
@@ -82,10 +82,11 @@ def _rerank_prompts(
 ) -> tuple[list[str], list[dict[str, Any]]]:
     """Build each user's rerank prompt and the meta of its call, in sample order."""
     domain = {"dataset_domain": config.dataset_domain}
+    parts_of = rerank_parts_for(inputs, options, rng)
     prompts: list[str] = []
     metas: list[dict[str, Any]] = []
     for s in samples:
-        parts = rerank_parts(s, inputs, options, rng)
+        parts = parts_of(s)
         profile = profiles.get(s.user_id, "")
         prompt, spans = fill_rerank_template_spans(
             template, {**parts, **domain}, profile

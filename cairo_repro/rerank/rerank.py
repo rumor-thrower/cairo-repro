@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import json
 import random
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 
 from cairo_repro.llm.prompt_spans import Span, fill_with_spans
@@ -177,6 +177,20 @@ def rerank_parts(
         "candidates": candidate_blocks,
         "asin_list": asin_list,
     }
+
+
+def rerank_parts_for(
+    inputs: RerankInputs,
+    options: PromptOptions = PromptOptions(),
+    rng: random.Random | None = None,
+) -> Callable[[RerankSample], dict[str, str]]:
+    """`rerank_parts` with `inputs`, `options` and `rng` fixed, so it takes only a
+    sample. The returned function shares `rng`, so call it once per sample, in order."""
+
+    def parts_of(sample: RerankSample) -> dict[str, str]:
+        return rerank_parts(sample, inputs, options, rng)
+
+    return parts_of
 
 
 def fill_rerank_template(
