@@ -212,21 +212,6 @@ def _require_rng(rng: random.Random | None) -> random.Random:
     return rng
 
 
-def _selection_value(
-    inputs: RerankInputs,
-    row: Mapping[str, object] | None,
-    meta: Mapping[str, object],
-    feat: str,
-) -> object | None:
-    """The objective row's value when the table has the column; otherwise the
-    metadata value for a `META_FEATURES` name. None means nothing to show."""
-    if row is not None and feat in inputs.objectives.columns:
-        return row.get(feat)
-    if feat in META_FEATURES:
-        return meta.get(feat)
-    return None
-
-
 def _selection_features(
     inputs: RerankInputs,
     user_id: str,
@@ -239,7 +224,17 @@ def _selection_features(
     chosen = adafs + [f for f in related if f not in adafs_set]
     row = inputs.objectives.rows.get(asin)
     meta = inputs.item_meta.get(asin, {})
-    return [(f, _selection_value(inputs, row, meta, f)) for f in chosen]
+
+    def selection_value(feat: str) -> object | None:
+        """The row's value when the table has the column; otherwise the metadata
+        value for a `META_FEATURES` name. None means nothing to show."""
+        if row is not None and feat in inputs.objectives.columns:
+            return row.get(feat)
+        if feat in META_FEATURES:
+            return meta.get(feat)
+        return None
+
+    return [(f, selection_value(f)) for f in chosen]
 
 
 def _sampled_features(
