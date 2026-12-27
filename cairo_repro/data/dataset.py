@@ -13,7 +13,7 @@ run, but the sampling rule is the same.
 from __future__ import annotations
 
 import random
-from collections.abc import Callable, Hashable, Sequence
+from collections.abc import Callable, Hashable, Mapping, Sequence
 
 import pandas as pd
 
@@ -68,7 +68,7 @@ def _negative_rows(
 
 def add_negative_samples(
     positives: pd.DataFrame,
-    pool: dict[Hashable, Sequence[Hashable]],
+    pool: Mapping[Hashable, Sequence[Hashable]],
     n_neg_per_pos: int,
     rng: random.Random,
 ) -> pd.DataFrame:
@@ -88,7 +88,7 @@ def add_negative_samples(
 
 
 def make_negative_sampler(
-    pool: dict[Hashable, Sequence[Hashable]],
+    pool: Mapping[Hashable, Sequence[Hashable]],
     n_neg_per_pos: int,
     rng: random.Random,
 ) -> Callable[[pd.DataFrame], pd.DataFrame]:
