@@ -35,6 +35,7 @@ from typing import Any
 import numpy as np
 from sklearn.cluster import KMeans
 
+from cairo_repro.llm.chunking import chunk_slices
 from cairo_repro.profiling.extraction import strip_code_fences
 
 # Each description is cut to this many characters in a candidate prompt.
@@ -129,9 +130,9 @@ def reducer(
             prompts = [
                 template.format(
                     dataset_domain=dataset_domain,
-                    features_sets=current[i : i + chunk_size],
+                    features_sets=current[sl],
                 )
-                for i in range(0, len(current), chunk_size)
+                for sl in chunk_slices(len(current), chunk_size)
             ]
             current = [a for a in ask(prompts) if a is not None]
         if not current:
