@@ -7,6 +7,7 @@ which are passed in.
 
 from __future__ import annotations
 
+from collections import defaultdict
 from collections.abc import Callable, Sequence
 from typing import Any
 
@@ -29,11 +30,11 @@ def group_extractions(
     raises, as the official code does under pandas 3 (`astype(str)` keeps NaN);
     the port raises ValueError at this point instead of TypeError.
     """
-    grouped: dict[str, list[str]] = {}
+    grouped: defaultdict[str, list[str]] = defaultdict(list)
     for idx, user in rows:
         if idx not in aspects:
             raise ValueError(f"no aspect answer for review index {idx} (user {user})")
-        grouped.setdefault(user, []).append(str(aspects[idx]))
+        grouped[user].append(str(aspects[idx]))
     return {user: sep.join(grouped[user]) for user in sorted(grouped)}
 
 

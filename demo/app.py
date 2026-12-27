@@ -8,6 +8,7 @@ runs the online stage for one user. No LLM or embedding model runs in the app.
 from __future__ import annotations
 
 import functools
+from collections import defaultdict
 from pathlib import Path
 
 import gradio as gr
@@ -25,12 +26,14 @@ ITEMS = sorted(INDEX.inputs.item_meta)
 
 def _users_of_items() -> dict[str, list[str]]:
     """item -> users whose history or candidates contain it (for the Compare tab)."""
-    out: dict[str, list[str]] = {}
+    out: defaultdict[str, list[str]] = defaultdict(list)
     for user in USERS:
         sample = INDEX.samples[user]
         for asin in dict.fromkeys([*sample.history, *sample.candidates]):
-            out.setdefault(asin, []).append(user)
-    return out
+            out[asin].append(user)
+    # Plain dict on return, so a missing item raises KeyError instead of
+    # quietly adding an empty entry.
+    return dict(out)
 
 
 USERS_OF_ITEM = _users_of_items()
