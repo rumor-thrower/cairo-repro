@@ -13,7 +13,7 @@ run, but the sampling rule is the same.
 from __future__ import annotations
 
 import random
-from collections.abc import Hashable, Sequence
+from collections.abc import Callable, Hashable, Sequence
 
 import pandas as pd
 
@@ -82,6 +82,22 @@ def add_negative_samples(
         neg_rows.extend(_negative_rows(user, pool[user], n_neg_per_pos, rng))
     neg = pd.DataFrame(neg_rows, columns=["user_id", "parent_asin", "label"])
     return pd.concat([pos, neg], ignore_index=True)
+
+
+def make_negative_sampler(
+    pool: dict[Hashable, Sequence[Hashable]],
+    n_neg_per_pos: int,
+    rng: random.Random,
+) -> Callable[[pd.DataFrame], pd.DataFrame]:
+    """Bind `pool`, `n_neg_per_pos` and `rng` once; the result takes only positives.
+
+    The bound `rng` advances on every call, so call it in split order.
+    """
+
+    def sample(positives: pd.DataFrame) -> pd.DataFrame:
+        return add_negative_samples(positives, pool, n_neg_per_pos, rng)
+
+    return sample
 
 
 def id_maps(interactions: pd.DataFrame) -> tuple[dict, dict]:

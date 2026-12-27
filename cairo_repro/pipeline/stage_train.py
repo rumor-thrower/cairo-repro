@@ -16,8 +16,8 @@ import pandas as pd
 import torch
 
 from cairo_repro.data.dataset import (
-    add_negative_samples,
     id_maps,
+    make_negative_sampler,
     negative_pool,
     split_interactions,
 )
@@ -41,9 +41,7 @@ def build_splits(
     pool = negative_pool(interactions)
     rng = random.Random(config.seed)
 
-    def sample(frame: pd.DataFrame) -> pd.DataFrame:
-        return add_negative_samples(frame, pool, config.n_neg_per_pos, rng)
-
+    sample = make_negative_sampler(pool, config.n_neg_per_pos, rng)
     splits = {
         name: sample(frame)
         for name, frame in (("train", train), ("valid", valid), ("test", test))

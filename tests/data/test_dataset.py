@@ -6,8 +6,8 @@ import random
 import pandas as pd
 
 from cairo_repro.data.dataset import (
-    add_negative_samples,
     id_maps,
+    make_negative_sampler,
     negative_pool,
     split_interactions,
 )
@@ -45,9 +45,9 @@ def test_negative_samples_match_official_draws(oracle_dir):
     train, valid, test = split_interactions(interactions)
     pool = negative_pool(interactions)
     rng = random.Random(oracle["seed"])
-    n = oracle["n_neg_per_pos"]
+    sample = make_negative_sampler(pool, oracle["n_neg_per_pos"], rng)
     for name, frame in [("train", train), ("valid", valid), ("test", test)]:
-        out = add_negative_samples(frame, pool, n, rng)
+        out = sample(frame)
         got = [
             {"user_id": r.user_id, "parent_asin": r.parent_asin, "label": int(r.label)}
             for r in out.itertuples(index=False)
