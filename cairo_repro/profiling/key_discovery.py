@@ -7,7 +7,7 @@ Mirrors `initialize_key_per_cluster` in the official `extraction/objective_profi
   2. ask for candidate features, one prompt per chunk of each cluster
      (`candidate_prompts`)
   3. reduce each cluster's candidates to one answer, then reduce those to one
-     final answer (`reduce_answers`, `discover_keys`)
+     final answer (`reducer`, `discover_keys`)
   4. parse the final answer into its `features` object (`normalize_keys`)
 
 Injected instead of called: the embeddings (BGE-M3 in the official code) and
@@ -110,31 +110,35 @@ def candidate_prompts(
     return prompts, keys
 
 
-def reduce_answers(
-    answers: Sequence[str],
+def reducer(
     template: str,
     dataset_domain: str,
     ask: Ask,
     chunk_size: int = REDUCE_CHUNK,
-) -> str:
-    """Merge answers in rounds until one is left, as the official loop does.
+) -> Callable[[Sequence[str]], str]:
+    """Bind the merge prompt, domain and `ask`; the result merges one list of answers.
 
-    Each round sends one prompt per `chunk_size` answers, with the chunk as the
-    `features_sets` list. One answer is returned as it is, with no call.
+    The bound function merges in rounds until one answer is left, as the official
+    loop does. Each round sends one prompt per `chunk_size` answers, with the chunk
+    as the `features_sets` list. One answer is returned as it is, with no call.
     """
-    current = list(answers)
-    while len(current) > 1:
-        prompts = [
-            template.format(
-                dataset_domain=dataset_domain,
-                features_sets=current[i : i + chunk_size],
-            )
-            for i in range(0, len(current), chunk_size)
-        ]
-        current = [a for a in ask(prompts) if a is not None]
-    if not current:
-        raise ValueError("no answer left to reduce (every call failed)")
-    return current[0]
+
+    def reduce(answers: Sequence[str]) -> str:
+        current = list(answers)
+        while len(current) > 1:
+            prompts = [
+                template.format(
+                    dataset_domain=dataset_domain,
+                    features_sets=current[i : i + chunk_size],
+                )
+                for i in range(0, len(current), chunk_size)
+            ]
+            current = [a for a in ask(prompts) if a is not None]
+        if not current:
+            raise ValueError("no answer left to reduce (every call failed)")
+        return current[0]
+
+    return reduce
 
 
 def discover_keys(
@@ -163,15 +167,9 @@ def discover_keys(
     for (cluster, _), answer in zip(keys, responses, strict=True):
         if answer is not None:
             per_cluster[cluster].append(answer)
-    cluster_keys = [
-        reduce_answers(
-            per_cluster[c], prompts.reduce_template, prompts.dataset_domain, ask
-        )
-        for c in sorted(per_cluster)
-    ]
-    return reduce_answers(
-        cluster_keys, prompts.reduce_template, prompts.dataset_domain, ask
-    )
+    merge = reducer(prompts.reduce_template, prompts.dataset_domain, ask)
+    cluster_keys = [merge(per_cluster[c]) for c in sorted(per_cluster)]
+    return merge(cluster_keys)
 
 
 def normalize_keys(final_answer: str) -> dict[str, Any]:

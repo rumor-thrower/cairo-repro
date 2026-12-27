@@ -18,7 +18,7 @@ from cairo_repro.profiling.key_discovery import (
     key_descriptions,
     key_names,
     normalize_keys,
-    reduce_answers,
+    reducer,
 )
 
 
@@ -100,7 +100,7 @@ def test_reduce_returns_a_single_answer_without_calling():
     def ask(prompts):
         raise AssertionError("no call expected")
 
-    assert reduce_answers(["only"], "{features_sets}", "D", ask) == "only"
+    assert reducer("{features_sets}", "D", ask)(["only"]) == "only"
 
 
 def test_failed_answers_are_dropped():
@@ -110,14 +110,14 @@ def test_failed_answers_are_dropped():
         calls.append(list(prompts))
         return [None, "merged"]  # two prompts for three answers at chunk size 2
 
-    out = reduce_answers(["a", "b", "c"], "{features_sets}", "D", ask, chunk_size=2)
+    out = reducer("{features_sets}", "D", ask, chunk_size=2)(["a", "b", "c"])
     assert out == "merged"
     assert len(calls) == 1
 
 
 def test_all_failed_answers_raise():
     with pytest.raises(ValueError):
-        reduce_answers(["a", "b"], "{features_sets}", "D", lambda ps: [None] * len(ps))
+        reducer("{features_sets}", "D", lambda ps: [None] * len(ps))(["a", "b"])
 
 
 def test_merge_chunks_follow_reduce_chunk():
@@ -128,7 +128,7 @@ def test_merge_chunks_follow_reduce_chunk():
         return ["merged"] * len(prompts)
 
     answers = [str(i) for i in range(REDUCE_CHUNK * 2 + 1)]
-    reduce_answers(answers, "{features_sets}", "D", ask)
+    reducer("{features_sets}", "D", ask)(answers)
     assert seen == [3, 1]
 
 
