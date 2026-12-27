@@ -77,9 +77,11 @@ def add_negative_samples(
     pool gets fewer negatives, the same as the official code.
     """
     pos = positives.assign(label=1)
-    neg_rows: list[dict[str, Hashable]] = []
-    for user in positives["user_id"]:
-        neg_rows.extend(_negative_rows(user, pool[user], n_neg_per_pos, rng))
+    neg_rows = [
+        row
+        for user in positives["user_id"]
+        for row in _negative_rows(user, pool[user], n_neg_per_pos, rng)
+    ]
     neg = pd.DataFrame(neg_rows, columns=["user_id", "parent_asin", "label"])
     return pd.concat([pos, neg], ignore_index=True)
 
