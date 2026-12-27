@@ -55,7 +55,7 @@ from cairo_repro.pipeline import (
     run_profiler,
     run_rerank,
 )
-from cairo_repro.profiling.key_discovery import discover_keys
+from cairo_repro.profiling.key_discovery import KeyPrompts, discover_keys
 from cairo_repro.rerank.bpr import fit_bpr, rerank_candidates
 from cairo_repro.rerank.rerank import (
     Objectives,
@@ -417,9 +417,11 @@ def main() -> None:
         final_answer = discover_keys(
             descriptions,
             embeddings,
-            config.dataset_domain,
-            (args.prompts_dir / "explore-keys.txt").read_text(),
-            (args.prompts_dir / "reassess-merge.txt").read_text(),
+            KeyPrompts(
+                dataset_domain=config.dataset_domain,
+                init_template=(args.prompts_dir / "explore-keys.txt").read_text(),
+                reduce_template=(args.prompts_dir / "reassess-merge.txt").read_text(),
+            ),
             lambda prompts: ask_key.complete(prompts, [{} for _ in prompts]),
             n_clusters=min(20, len(descriptions)),
             seed=args.seed,

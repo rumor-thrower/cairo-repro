@@ -11,6 +11,7 @@ import pytest
 
 from cairo_repro.profiling.key_discovery import (
     REDUCE_CHUNK,
+    KeyPrompts,
     candidate_prompts,
     cluster_labels,
     discover_keys,
@@ -55,9 +56,11 @@ def test_discover_keys_replays_official_calls(oracle):
     final = discover_keys(
         oracle["descriptions"],
         _float32_embeddings(oracle),
-        oracle["dataset_domain"],
-        oracle["init_template"],
-        oracle["reduce_template"],
+        KeyPrompts(
+            dataset_domain=oracle["dataset_domain"],
+            init_template=oracle["init_template"],
+            reduce_template=oracle["reduce_template"],
+        ),
         replay,
         n_clusters=oracle["n_clusters"],
         max_chunk_size=oracle["max_chunk_size"],

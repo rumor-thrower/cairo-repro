@@ -29,6 +29,7 @@ from __future__ import annotations
 import json
 from collections import defaultdict
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
@@ -42,6 +43,19 @@ DESCRIPTION_LIMIT = 2869
 REDUCE_CHUNK = 10
 
 Ask = Callable[[list[str]], list[str | None]]
+
+
+@dataclass(frozen=True)
+class KeyPrompts:
+    """The prompt inputs that `discover_keys` passes through unchanged.
+
+    `init_template` is the candidate prompt (`explore-keys.txt` in the official
+    repo) and `reduce_template` the merge prompt (`reassess-merge.txt`).
+    """
+
+    dataset_domain: str
+    init_template: str
+    reduce_template: str
 
 
 def cluster_labels(
@@ -126,36 +140,38 @@ def reduce_answers(
 def discover_keys(
     descriptions: Sequence[str],
     embeddings: Sequence[Sequence[float]] | np.ndarray,
-    dataset_domain: str,
-    init_template: str,
-    reduce_template: str,
+    prompts: KeyPrompts,
     ask: Ask,
     *,
     n_clusters: int = 20,
     max_chunk_size: int = 100,
     seed: int = 0,
 ) -> str:
-    """The final key answer, a JSON string with a `features` list.
-
-    `init_template` is the candidate prompt (`explore-keys.txt` in the official
-    repo) and `reduce_template` the merge prompt (`reassess-merge.txt`).
-    """
+    """The final key answer, a JSON string with a `features` list."""
     labels = cluster_labels(embeddings, n_clusters, seed)
-    prompts, keys = candidate_prompts(
-        init_template, dataset_domain, descriptions, labels, max_chunk_size
+    candidates, keys = candidate_prompts(
+        prompts.init_template,
+        prompts.dataset_domain,
+        descriptions,
+        labels,
+        max_chunk_size,
     )
-    responses = ask(prompts)
-    if len(responses) != len(prompts):
-        raise ValueError(f"{len(responses)} answers for {len(prompts)} prompts")
+    responses = ask(candidates)
+    if len(responses) != len(candidates):
+        raise ValueError(f"{len(responses)} answers for {len(candidates)} prompts")
     per_cluster: defaultdict[int, list[str]] = defaultdict(list)
     for (cluster, _), answer in zip(keys, responses, strict=True):
         if answer is not None:
             per_cluster[cluster].append(answer)
     cluster_keys = [
-        reduce_answers(per_cluster[c], reduce_template, dataset_domain, ask)
+        reduce_answers(
+            per_cluster[c], prompts.reduce_template, prompts.dataset_domain, ask
+        )
         for c in sorted(per_cluster)
     ]
-    return reduce_answers(cluster_keys, reduce_template, dataset_domain, ask)
+    return reduce_answers(
+        cluster_keys, prompts.reduce_template, prompts.dataset_domain, ask
+    )
 
 
 def normalize_keys(final_answer: str) -> dict[str, Any]:
