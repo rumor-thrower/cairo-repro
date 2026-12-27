@@ -86,6 +86,25 @@ class RerankInputs:
     user_embeddings: Mapping[str, Sequence[float]]
     item_meta: Mapping[str, Mapping[str, object]]  # asin -> title, META_FEATURES
     max_history_len: int = 50
+    # The `subjectives` object the index was built from, and asin -> its traits.
+    _trait_index: (
+        tuple[Sequence[Subjective], Mapping[str, Sequence[Subjective]]] | None
+    ) = field(default=None, init=False, repr=False, compare=False)
+
+    def traits_of(self, asin: str) -> Sequence[Subjective]:
+        """The subjective traits of one item, in `subjectives` order.
+
+        The index is built on first use and rebuilt when `subjectives` is set to a
+        different object. Edits made in place to the same list are not noticed.
+        """
+        cached = self._trait_index
+        if cached is None or cached[0] is not self.subjectives:
+            grouped: dict[str, list[Subjective]] = {}
+            for t in self.subjectives:
+                grouped.setdefault(t.parent_asin, []).append(t)
+            cached = (self.subjectives, {a: tuple(ts) for a, ts in grouped.items()})
+            self._trait_index = cached
+        return cached[1].get(asin, ())
 
 
 @dataclass(frozen=True)
@@ -113,11 +132,6 @@ def _title(inputs: RerankInputs, asin: str) -> str:
 def _trait_line(t: Subjective) -> str:
     """A trait as the `name; description` text shown in the prompt."""
     return f"{t.name}; {t.description}"
-
-
-def _traits_of(inputs: RerankInputs, asin: str) -> list[Subjective]:
-    """The subjective traits of one item, in `inputs.subjectives` order."""
-    return [t for t in inputs.subjectives if t.parent_asin == asin]
 
 
 def _subjective_texts(
@@ -149,7 +163,7 @@ def _selection_texts(
 
     def top_trait(asin: str) -> Subjective | None:
         """Most similar trait to the user by dot product, or None if none is usable."""
-        traits = _traits_of(inputs, asin)
+        traits = inputs.traits_of(asin)
         if not traits:
             return None
         ranked = rank_traits(
@@ -179,7 +193,7 @@ def _sampled_texts(
     """
     texts: dict[str, list[str]] = {}
     for asin in asins:
-        traits = _traits_of(inputs, asin)
+        traits = inputs.traits_of(asin)
         if not traits:
             continue
         if mode == "random":
