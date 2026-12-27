@@ -110,6 +110,11 @@ def _title(inputs: RerankInputs, asin: str) -> str:
     return str(inputs.item_meta.get(asin, {}).get("title", asin))
 
 
+def _trait_line(t: Subjective) -> str:
+    """A trait as the `name; description` text shown in the prompt."""
+    return f"{t.name}; {t.description}"
+
+
 def _subjective_texts(
     inputs: RerankInputs,
     user_id: str,
@@ -149,15 +154,11 @@ def _selection_texts(
         )
         return next(t for t in traits if t.trait_id == ranked[0])
 
-    texts: dict[str, list[str]] = {}
-    related: dict[str, list[str]] = {}
-    for asin in asins:
-        top = top_trait(asin)
-        if top is None:
-            continue
-        texts[asin] = [f"{top.name}; {top.description}"]
-        if obj_for_sub:
-            related[asin] = list(top.related_features)
+    tops = {a: top for a in asins if (top := top_trait(a)) is not None}
+    texts = {a: [_trait_line(t)] for a, t in tops.items()}
+    related = (
+        {a: list(t.related_features) for a, t in tops.items()} if obj_for_sub else {}
+    )
     return texts, related
 
 
@@ -178,9 +179,9 @@ def _sampled_texts(
             continue
         if mode == "random":
             pick = _require_rng(rng).choice(traits)
-            texts[asin] = [f"{pick.name}; {pick.description}"]
+            texts[asin] = [_trait_line(pick)]
         else:
-            texts[asin] = [f"{t.name}; {t.description}" for t in traits]
+            texts[asin] = [_trait_line(t) for t in traits]
     return texts, {}
 
 
