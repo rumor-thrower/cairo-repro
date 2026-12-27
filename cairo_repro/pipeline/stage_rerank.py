@@ -11,7 +11,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from cairo_repro.llm.chunking import chunk_slices
+from cairo_repro.llm.chunking import ask_in_chunks
 from cairo_repro.llm.prompt_spans import Span
 from cairo_repro.model.metrics import compute_metrics
 from cairo_repro.output.events import EventLog
@@ -174,9 +174,7 @@ def run_rerank(
         config, template, samples, parts_of, gold, profiles
     )
 
-    answers: list[str | None] = []
-    for sl in chunk_slices(len(prompts), config.chunk_size):
-        answers.extend(llm.complete(prompts[sl], metas[sl]))
+    answers = ask_in_chunks(llm.complete, prompts, metas, config.chunk_size)
 
     rows, ranks = _rerank_rows(samples, answers, gold, events)
     return RerankResult(rows=rows, metrics=compute_metrics(ranks))

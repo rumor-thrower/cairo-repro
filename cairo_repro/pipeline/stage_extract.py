@@ -6,7 +6,7 @@ import json
 from collections.abc import Sequence
 from typing import Any
 
-from cairo_repro.llm.chunking import chunk_slices
+from cairo_repro.llm.chunking import ask_in_chunks
 from cairo_repro.output.events import EventLog
 from cairo_repro.pipeline.call_meta import _stage_segments
 from cairo_repro.pipeline.llm_calls import _answer_status
@@ -79,9 +79,7 @@ def extract_objectives(
         }
         for m, (prompt, spans) in zip(meta_rows, rendered, strict=True)
     ]
-    answers: list[str | None] = []
-    for sl in chunk_slices(len(prompts), config.chunk_size):
-        answers.extend(llm.complete(prompts[sl], metas[sl]))
+    answers = ask_in_chunks(llm.complete, prompts, metas, config.chunk_size)
     return objective_table(_parse_extractions(meta_rows, answers, events), meta_rows)
 
 

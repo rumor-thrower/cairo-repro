@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from typing import Any
 
-from cairo_repro.llm.chunking import chunk_slices
+from cairo_repro.llm.chunking import ask_in_chunks
 from cairo_repro.llm.prompt_spans import Span, fill_with_spans
 
 
@@ -67,9 +67,7 @@ def collect_profiles(
         metas = [{} for _ in prompts]
     if len(metas) != len(prompts):
         raise ValueError("metas and prompts must have the same length")
-    texts: list[str] = []
-    for sl in chunk_slices(len(prompts), chunk_size):
-        texts.extend(ask(list(prompts[sl]), list(metas[sl])))
+    texts = ask_in_chunks(ask, prompts, metas, chunk_size)
     if len(texts) != len(prompts):
         raise ValueError(f"{len(texts)} answers for {len(prompts)} prompts")
     return texts
