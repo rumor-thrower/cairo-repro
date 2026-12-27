@@ -7,7 +7,7 @@ profiler does not produce (see `pipeline.py`).
 from __future__ import annotations
 
 import random
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -74,15 +74,12 @@ def _rerank_prompts(
     config: PipelineConfig,
     template: str,
     samples: Sequence[RerankSample],
-    inputs: RerankInputs,
+    parts_of: Callable[[RerankSample], dict[str, str]],
     gold: Mapping[str, str],
-    options: PromptOptions,
-    rng: random.Random | None,
     profiles: Mapping[str, str],
 ) -> tuple[list[str], list[dict[str, Any]]]:
     """Build each user's rerank prompt and the meta of its call, in sample order."""
     domain = {"dataset_domain": config.dataset_domain}
-    parts_of = rerank_parts_for(inputs, options, rng)
     prompts: list[str] = []
     metas: list[dict[str, Any]] = []
     for s in samples:
@@ -171,8 +168,9 @@ def run_rerank(
             raise ValueError(f"ground truth of user {s.user_id} is not a candidate")
     profiles = profiles or {}
 
+    parts_of = rerank_parts_for(inputs, options, rng)
     prompts, metas = _rerank_prompts(
-        config, template, samples, inputs, gold, options, rng, profiles
+        config, template, samples, parts_of, gold, profiles
     )
 
     answers: list[str | None] = []
