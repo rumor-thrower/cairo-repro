@@ -9,6 +9,7 @@ from __future__ import annotations
 import random
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from functools import partial
 from typing import Any
 
 from cairo_repro.llm.chunking import ask_in_chunks
@@ -25,7 +26,7 @@ from cairo_repro.rerank.rerank import (
     fill_rerank_template_spans,
     gt_rank,
     parse_ranking,
-    rerank_parts_for,
+    rerank_parts,
 )
 
 
@@ -167,7 +168,7 @@ def run_rerank(
             raise ValueError(f"ground truth of user {s.user_id} is not a candidate")
     profiles = profiles or {}
 
-    parts_of = rerank_parts_for(inputs, options, rng)
+    parts_of = partial(rerank_parts, inputs=inputs, options=options, rng=rng)
     prompts, metas = _rerank_prompts(
         config, template, samples, parts_of, gold, profiles
     )
