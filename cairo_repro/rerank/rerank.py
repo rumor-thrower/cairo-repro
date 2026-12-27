@@ -19,7 +19,8 @@ from cairo_repro.llm.prompt_spans import Span, fill_with_spans
 from cairo_repro.profiling.extraction import strip_code_fences
 from cairo_repro.profiling.subjective import rank_traits
 
-# Metadata fields the official code reads when an item has no objective row.
+# Metadata fields the official code reads when the item has no objective row,
+# or its row lacks the column (see `_selection_value`).
 META_FEATURES = ("price", "average_rating", "rating_number")
 # Columns the official code never shows as objective features.
 OBJ_SKIP_COLS = frozenset({"parent_asin", "title"})
