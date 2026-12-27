@@ -119,13 +119,26 @@ def _subjective_texts(
 ) -> tuple[dict[str, list[str]], dict[str, list[str]]]:
     """Trait texts per item and the related objective features (obj_for_sub).
 
-    Random draws happen first, one per item with traits, in the order of `asins`.
+    Only `selection` for a user with an embedding reads `user_id`; every other
+    case returns the same result for any user.
     """
+    if opts.subjective != "selection":
+        return _sampled_texts(inputs, asins, opts.subjective, rng)
+    if user_id not in inputs.user_embeddings:
+        return {}, {}
+    return _selection_texts(inputs, user_id, asins, opts.obj_for_sub)
+
+
+def _selection_texts(
+    inputs: RerankInputs,
+    user_id: str,
+    asins: Sequence[str],
+    obj_for_sub: bool,
+) -> tuple[dict[str, list[str]], dict[str, list[str]]]:
+    """Each item's most similar trait to `user_id` (which must have an embedding)."""
 
     def top_trait(asin: str) -> Subjective | None:
         """Most similar trait to the user by dot product, or None if none is usable."""
-        if user_id not in inputs.user_embeddings:
-            return None
         traits = [t for t in inputs.subjectives if t.parent_asin == asin]
         if not traits:
             return None
@@ -136,30 +149,39 @@ def _subjective_texts(
         )
         return next(t for t in traits if t.trait_id == ranked[0])
 
-    def trait_texts(asin: str) -> list[str]:
-        """Trait texts for one item under the `subjective` ablation; [] if none."""
-        traits = [t for t in inputs.subjectives if t.parent_asin == asin]
-        if opts.subjective == "selection":
-            top = top_trait(asin)
-            return [f"{top.name}; {top.description}"] if top is not None else []
-        if not traits:
-            return []
-        if opts.subjective == "random":
-            pick = _require_rng(rng).choice(traits)
-            return [f"{pick.name}; {pick.description}"]
-        return [f"{t.name}; {t.description}" for t in traits]
-
     texts: dict[str, list[str]] = {}
     related: dict[str, list[str]] = {}
     for asin in asins:
-        lines = trait_texts(asin)
-        if lines:
-            texts[asin] = lines
-        if opts.subjective == "selection" and opts.obj_for_sub:
-            top = top_trait(asin)
-            if top is not None:
-                related[asin] = list(top.related_features)
+        top = top_trait(asin)
+        if top is None:
+            continue
+        texts[asin] = [f"{top.name}; {top.description}"]
+        if obj_for_sub:
+            related[asin] = list(top.related_features)
     return texts, related
+
+
+def _sampled_texts(
+    inputs: RerankInputs,
+    asins: Sequence[str],
+    mode: str,
+    rng: random.Random | None,
+) -> tuple[dict[str, list[str]], dict[str, list[str]]]:
+    """The `random` or `all` ablation: traits chosen without the user.
+
+    Random draws happen first, one per item with traits, in the order of `asins`.
+    """
+    texts: dict[str, list[str]] = {}
+    for asin in asins:
+        traits = [t for t in inputs.subjectives if t.parent_asin == asin]
+        if not traits:
+            continue
+        if mode == "random":
+            pick = _require_rng(rng).choice(traits)
+            texts[asin] = [f"{pick.name}; {pick.description}"]
+        else:
+            texts[asin] = [f"{t.name}; {t.description}" for t in traits]
+    return texts, {}
 
 
 def _require_rng(rng: random.Random | None) -> random.Random:
