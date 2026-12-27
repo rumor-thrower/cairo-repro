@@ -211,6 +211,53 @@ def _require_rng(rng: random.Random | None) -> random.Random:
     return rng
 
 
+def _selection_value(
+    inputs: RerankInputs,
+    row: Mapping[str, object] | None,
+    meta: Mapping[str, object],
+    feat: str,
+) -> object | None:
+    """The objective row's value when the table has the column; otherwise the
+    metadata value for a `META_FEATURES` name. None means nothing to show."""
+    if row is not None and feat in inputs.objectives.columns:
+        return row.get(feat)
+    if feat in META_FEATURES:
+        return meta.get(feat)
+    return None
+
+
+def _selection_features(
+    inputs: RerankInputs,
+    user_id: str,
+    asin: str,
+    related: Sequence[str],
+) -> list[tuple[str, object | None]]:
+    """The user's adafs features, then the related ones not already chosen."""
+    adafs = list(inputs.masks.get(user_id, {}).get(asin, []))
+    adafs_set = set(adafs)
+    chosen = adafs + [f for f in related if f not in adafs_set]
+    row = inputs.objectives.rows.get(asin)
+    meta = inputs.item_meta.get(asin, {})
+    return [(f, _selection_value(inputs, row, meta, f)) for f in chosen]
+
+
+def _sampled_features(
+    inputs: RerankInputs,
+    asin: str,
+    mode: str,
+    rng: random.Random | None,
+) -> list[tuple[str, object | None]]:
+    """The `random` or `all` ablation: objective columns of the item's row.
+    An item without a row draws nothing from `rng`."""
+    row = inputs.objectives.rows.get(asin)
+    if row is None:
+        return []
+    cols = [c for c in inputs.objectives.columns if c not in OBJ_SKIP_COLS]
+    if mode == "random":
+        cols = _require_rng(rng).sample(cols, min(RANDOM_OBJECTIVE_COUNT, len(cols)))
+    return [(c, row.get(c)) for c in cols]
+
+
 def _objective_parts(
     inputs: RerankInputs,
     user_id: str,
@@ -221,39 +268,16 @@ def _objective_parts(
 ) -> dict[str, str]:
     """`Feature -> value` lines for one item, in the official order."""
     parts: dict[str, str] = {"Title": _title(inputs, asin)}
-    meta = inputs.item_meta.get(asin, {})
-    row = inputs.objectives.rows.get(asin)
 
     if opts.objective == "selection":
-        adafs = list(inputs.masks.get(user_id, {}).get(asin, []))
-        adafs_set = set(adafs)
-        chosen = adafs + [f for f in related if f not in adafs_set]
-        for feat in chosen:
-            value = None
-            if row is not None and feat in inputs.objectives.columns:
-                value = row.get(feat)
-            elif feat in META_FEATURES:
-                value = meta.get(feat)
-            if value is not None:
-                parts[feat] = str(value)
-
+        pairs = _selection_features(inputs, user_id, asin, related)
     elif opts.objective in ("random", "all"):
-        if row is not None:
-            cols = [c for c in inputs.objectives.columns if c not in OBJ_SKIP_COLS]
-            if opts.objective == "random":
-                cols = _require_rng(rng).sample(
-                    cols, min(RANDOM_OBJECTIVE_COUNT, len(cols))
-                )
-            for feat in cols:
-                value = row.get(feat)
-                if value is not None:
-                    parts[feat] = str(value)
-
+        pairs = _sampled_features(inputs, asin, opts.objective, rng)
     else:  # raw
         raw = (opts.raw_meta or {}).get(asin, "")
-        if raw:
-            parts["Item Metadata"] = raw
+        pairs = [("Item Metadata", raw)] if raw else []
 
+    parts.update((feat, str(value)) for feat, value in pairs if value is not None)
     return parts
 
 
