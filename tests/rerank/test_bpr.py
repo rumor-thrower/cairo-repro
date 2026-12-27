@@ -8,7 +8,13 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from cairo_repro.rerank.bpr import BPRConfig, BPRModel, fit_bpr, rerank_candidates
+from cairo_repro.rerank.bpr import (
+    BPRConfig,
+    BPRModel,
+    _take_unobserved,
+    fit_bpr,
+    rerank_candidates,
+)
 
 
 def _model_with_scores(scores: list[float]) -> BPRModel:
@@ -20,6 +26,22 @@ def _model_with_scores(scores: list[float]) -> BPRModel:
 def test_top_unobserved_skips_observed_and_sorts_by_score():
     model = _model_with_scores([0.9, 0.1, 0.5, 0.7])
     assert model.top_unobserved("u", {"i0"}, 3) == ["i3", "i2", "i1"]
+
+
+def test_take_unobserved_k_zero_returns_empty():
+    assert _take_unobserved(iter(["a", "b"]), set(), 0) == []
+
+
+def test_take_unobserved_stops_consuming_once_k_items_are_kept():
+    consumed = []
+
+    def ranked():
+        for item in ["a", "b", "c", "d"]:
+            consumed.append(item)
+            yield item
+
+    assert _take_unobserved(ranked(), {"b"}, 2) == ["a", "c"]
+    assert consumed == ["a", "b", "c"]
 
 
 def test_rerank_candidates_draw_from_top_k_unobserved():

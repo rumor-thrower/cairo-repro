@@ -17,6 +17,7 @@ from __future__ import annotations
 import random
 from collections.abc import Hashable, Iterable, Sequence
 from dataclasses import dataclass
+from itertools import islice
 
 import numpy as np
 import pandas as pd
@@ -35,14 +36,7 @@ def _take_unobserved(
 
     `ranked` is consumed lazily, so iteration stops as soon as `k` items are kept.
     """
-    top: list[Hashable] = []
-    for item in ranked:
-        if item in observed:
-            continue
-        top.append(item)
-        if len(top) == k:
-            break
-    return top
+    return list(islice((item for item in ranked if item not in observed), k))
 
 
 @dataclass(frozen=True)
