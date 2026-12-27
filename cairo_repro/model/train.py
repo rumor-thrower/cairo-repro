@@ -148,18 +148,16 @@ def make_batches(
     """Fixed-order mini-batches. `cat` holds category ids (float or long), if any."""
     if cat is None:
         cat = torch.empty(len(target), 0)
-    out: list[Batch] = []
-    for sl in chunk_slices(len(target), batch_size):
-        out.append(
-            (
-                {
-                    "categorical": cat[sl],
-                    "vector": vec[sl],
-                },
-                target[sl],
-            )
+    return [
+        (
+            {
+                "categorical": cat[sl],
+                "vector": vec[sl],
+            },
+            target[sl],
         )
-    return out
+        for sl in chunk_slices(len(target), batch_size)
+    ]
 
 
 def state_snapshot(model: nn.Module) -> dict[str, Any]:

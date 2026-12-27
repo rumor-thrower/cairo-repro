@@ -132,19 +132,17 @@ def _trait_rows(
     subjective_profiles: Sequence[Mapping[str, Any]],
 ) -> list[dict[str, Any]]:
     """Flatten per-item profile lists into one row per trait (no embedding yet)."""
-    rows = []
-    for item in subjective_profiles:
-        for prof in item["profiles"]:
-            rows.append(
-                {
-                    "parent_asin": item["parent_asin"],
-                    "ID": prof.get("ID"),
-                    "name": prof.get("Name"),
-                    "description": prof.get("Description"),
-                    "evidence_rationale": prof.get("Evidence_Rationale"),
-                }
-            )
-    return rows
+    return [
+        {
+            "parent_asin": item["parent_asin"],
+            "ID": prof.get("ID"),
+            "name": prof.get("Name"),
+            "description": prof.get("Description"),
+            "evidence_rationale": prof.get("Evidence_Rationale"),
+        }
+        for item in subjective_profiles
+        for prof in item["profiles"]
+    ]
 
 
 def subjective_rows(

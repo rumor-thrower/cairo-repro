@@ -45,9 +45,10 @@ def negative_pool(interactions: pd.DataFrame) -> dict[Hashable, list[Hashable]]:
     The item universe is every ASIN in `interactions`, as in the official code.
     """
     all_items = set(interactions["parent_asin"].unique())
-    pool: dict[Hashable, list[Hashable]] = {}
-    for user, items in interactions.groupby("user_id")["parent_asin"]:
-        pool[user] = sorted(all_items - set(items))
+    pool: dict[Hashable, list[Hashable]] = {
+        user: sorted(all_items - set(items))
+        for user, items in interactions.groupby("user_id")["parent_asin"]
+    }
     return pool
 
 
