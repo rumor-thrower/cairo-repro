@@ -80,15 +80,13 @@ def _rerank_prompts(
 ) -> tuple[list[str], list[dict[str, Any]]]:
     """Build each user's rerank prompt and the meta of its call, in sample order."""
     domain = {"dataset_domain": config.dataset_domain}
-
-    def fill(parts: Mapping[str, str], profile: str) -> tuple[str, dict[str, Span]]:
-        return fill_rerank_template_spans(template, {**parts, **domain}, profile)
-
     prompts: list[str] = []
     metas: list[dict[str, Any]] = []
     for s in samples:
         profile = profiles.get(s.user_id, "")
-        prompt, spans = fill(parts_of(s), profile)
+        prompt, spans = fill_rerank_template_spans(
+            template, {**parts_of(s), **domain}, profile
+        )
         prompts.append(prompt)
         metas.append(_rerank_meta(config, s, gold[s.user_id], prompt, spans))
     return prompts, metas
