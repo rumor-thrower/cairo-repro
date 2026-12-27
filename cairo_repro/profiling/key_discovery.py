@@ -27,6 +27,7 @@ Deviations from the official code:
 from __future__ import annotations
 
 import json
+from collections import defaultdict
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
@@ -146,10 +147,10 @@ def discover_keys(
     responses = ask(prompts)
     if len(responses) != len(prompts):
         raise ValueError(f"{len(responses)} answers for {len(prompts)} prompts")
-    per_cluster: dict[int, list[str]] = {}
+    per_cluster: defaultdict[int, list[str]] = defaultdict(list)
     for (cluster, _), answer in zip(keys, responses, strict=True):
         if answer is not None:
-            per_cluster.setdefault(cluster, []).append(answer)
+            per_cluster[cluster].append(answer)
     cluster_keys = [
         reduce_answers(per_cluster[c], reduce_template, dataset_domain, ask)
         for c in sorted(per_cluster)

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import random
+from collections import defaultdict
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 
@@ -60,9 +61,9 @@ class RerankInputs:
         cached = self._trait_index
         if cached is not None and cached[0] is self.subjectives:
             return cached[1].get(asin, ())
-        grouped: dict[str, list[Subjective]] = {}
+        grouped: defaultdict[str, list[Subjective]] = defaultdict(list)
         for t in self.subjectives:
-            grouped.setdefault(t.parent_asin, []).append(t)
+            grouped[t.parent_asin].append(t)
         cached = (self.subjectives, {a: tuple(ts) for a, ts in grouped.items()})
         self._trait_index = cached
         return cached[1].get(asin, ())
