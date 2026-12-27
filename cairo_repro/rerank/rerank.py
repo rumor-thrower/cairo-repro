@@ -115,6 +115,11 @@ def _trait_line(t: Subjective) -> str:
     return f"{t.name}; {t.description}"
 
 
+def _traits_of(inputs: RerankInputs, asin: str) -> list[Subjective]:
+    """The subjective traits of one item, in `inputs.subjectives` order."""
+    return [t for t in inputs.subjectives if t.parent_asin == asin]
+
+
 def _subjective_texts(
     inputs: RerankInputs,
     user_id: str,
@@ -144,7 +149,7 @@ def _selection_texts(
 
     def top_trait(asin: str) -> Subjective | None:
         """Most similar trait to the user by dot product, or None if none is usable."""
-        traits = [t for t in inputs.subjectives if t.parent_asin == asin]
+        traits = _traits_of(inputs, asin)
         if not traits:
             return None
         ranked = rank_traits(
@@ -174,7 +179,7 @@ def _sampled_texts(
     """
     texts: dict[str, list[str]] = {}
     for asin in asins:
-        traits = [t for t in inputs.subjectives if t.parent_asin == asin]
+        traits = _traits_of(inputs, asin)
         if not traits:
             continue
         if mode == "random":
